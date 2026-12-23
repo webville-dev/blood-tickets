@@ -1,0 +1,73 @@
+namespace swagger_ui
+
+/// A page to read and try an API, the document it shows and the files it loads. Mount it, and give
+/// it a [[Page]]:
+///
+///     @http.mount(path: "/docs")
+///     @openapi.mount(from: swagger_ui.Api.operations)
+///     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
+///
+/// It isn't in the document it shows.
+@derive(http.Api, openapi.Operations)
+@openapi.hidden
+pub service Api {
+    @http.get(path: "/", public: true)
+    @http.request(request)
+    fn page(request: http.Request) -> http.Response
+
+    @http.get(path: "/openapi.json", public: true)
+    @http.headers(if_none_match: "If-None-Match")
+    fn document(if_none_match: Option<str>) -> http.Response
+
+    @http.get(path: "/assets/{file}", public: true)
+    @http.headers(accept_encoding: "Accept-Encoding")
+    fn asset(file: str, v: Option<str>, accept_encoding: Option<str>) -> http.Response
+}
+
+/// Nothing from another site can load in the page, and the page can't send anything to one. A token
+/// typed into it only ever goes to this API.
+priv const POLICY: str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+/// `document` is what `openapi.document` wrote.
+pub layer Page(title: str, document: str): Api {
+    fn page(request: http.Request) -> http.Response {
+        http.Response.html(200, html(title, base_of(std.text.from_utf8(request.path().to_vec()) ?? "")))
+            .with_header("Content-Security-Policy", POLICY)
+            .with_header("Cache-Control", "private, no-cache")
+            .with_header("Referrer-Policy", "no-referrer")
+            .with_header("X-Content-Type-Options", "nosniff")
+    }
+
+    fn document(if_none_match: Option<str>) -> http.Response { openapi.answer(document, if_none_match) }
+
+    fn asset(file: str, v: Option<str>, accept_encoding: Option<str>) -> http.Response {
+        let .Some(found) = swagger_ui.internal.File.find(file) else { return http.Response.status_problem(404) }
+        found.answer(v, accept_encoding)
+    }
+}
+
+/// How the page at `path` leads to its other routes, wherever it is mounted: `docs/` from
+/// `/api/docs`, and nothing from `/`.
+priv fn base_of(path: str) -> str {
+    let last = (std.text.rsplit_once(path, "/") ?? return "").after
+    if last == "" { "" } else { "${last}/" }
+}
+
+priv fn html(title: str, base: str) -> http.SafeHtml {
+    let style = swagger_ui.internal.STYLE.address(base)
+    let script = swagger_ui.internal.SCRIPT.address(base)
+    let start = swagger_ui.internal.START.address(base)
+    let out = http.HtmlBuf.new()
+    out.raw("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+    out.text(title)
+    out.raw("</title>\n<link rel=\"stylesheet\" href=\"")
+    out.text(style)
+    out.raw("\">\n</head>\n<body>\n<div id=\"swagger-ui\"></div>\n<script src=\"")
+    out.text(script)
+    out.raw("\"></script>\n<script src=\"")
+    out.text(start)
+    out.raw("\" data-document=\"")
+    out.text("${base}openapi.json")
+    out.raw("\"></script>\n</body>\n</html>\n")
+    out.finish()
+}

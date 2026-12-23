@@ -3,7 +3,7 @@
 A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.19, to see how its HTTP routing works. Its contract is complete, but it answers with made-up data: nothing you send is saved, and no route checks your token or permissions yet.
 
 ```sh
-blood run blood_tickets.main     # http://localhost:8080/api/orgs
+blood run blood_tickets.main     # http://localhost:8080/api/docs
 blood check && blood lint && blood test
 ```
 
@@ -15,6 +15,7 @@ You are always user 1 (`tariro@example.com`, password `correct horse battery`), 
 |---|---|
 | `apps/blood-tickets` | The API |
 | [`pkg/openapi`](pkg/openapi/README.md) | Describes an API as OpenAPI 3.1 while it compiles |
+| [`pkg/swagger_ui`](pkg/swagger_ui/README.md) | The page to read and try an API |
 | [`pkg/validate`](pkg/validate/README.md) | Checks request bodies with rules written on their fields |
 
 Each feature has its own folder in `apps/blood-tickets`:
@@ -31,7 +32,7 @@ Each folder is also a namespace: files in `teams` start with `namespace blood_ti
 
 ## The contract
 
-`GET /api/openapi.json` describes every route, with names such as `teams.list`: the feature, then the function. What holds everywhere:
+`/api/docs` is a page to read and try every route, and `/api/docs/openapi.json` is the document behind it, with names such as `teams.list`: the feature, then the function. What holds everywhere:
 
 - **Names:** JSON fields and query values are camelCase. Values such as `in_progress` are snake_case, and roles are capitals.
 - **Lists:** `?page=2&perPage=20`, up to 100 at a time, answered as `{ items, page, perPage, total }`.

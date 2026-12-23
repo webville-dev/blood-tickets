@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "openapi", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "swagger_ui", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "validate", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

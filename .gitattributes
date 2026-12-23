@@ -1,1 +1,2 @@
 * text=auto eol=lf
+pkg/swagger_ui/internal/files.blood -diff linguist-generated

@@ -8,15 +8,18 @@ pub trait group {}
 pub trait operation {}
 /// `@openapi.mount(from: app.teams.Api.operations)` next to `@http.mount`: where its routes are.
 pub trait mount {}
+/// `@openapi.hidden` on a service or a route: it works as usual, but isn't in the document. For
+/// pages and files that no client calls, such as the documentation itself.
+pub trait hidden {}
 
 /// Derive it on a service beside `http.Api`. A route's id is its feature and function, so `list` in
 /// `app.teams` is `teams.list`.
 ///
 /// Adds `Api.description()`, for [[document]], and `Api.operations`, for `@openapi.mount`.
 @deriver(openapi.derive_operations, outputs: ["fn {T}.operations", "fn {T}.description"], uses: [
-    openapi.group, openapi.operation, openapi.mount, openapi.Schema, openapi.ParamSchema, openapi.Params, openapi.Failure, openapi.Builder,
+    openapi.group, openapi.operation, openapi.mount, openapi.hidden, openapi.Schema, openapi.ParamSchema, openapi.Params, openapi.Failure, openapi.Builder,
     openapi.internal.new_builder, openapi.internal.input, openapi.internal.query_input, openapi.internal.enter,
-    openapi.internal.leave, openapi.internal.operation, openapi.internal.Answer,
+    openapi.internal.leave, openapi.internal.operation, openapi.internal.hide, openapi.internal.Answer,
 ])
 pub trait Operations {}
 
@@ -68,6 +71,8 @@ pub fn derive_operations(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.
     let group_marker = std.meta.declared_use(s, "openapi.group")?
     let operation_marker = std.meta.declared_use(s, "openapi.operation")?
     let mount_marker = std.meta.declared_use(s, "openapi.mount")?
+    let hidden_marker = std.meta.declared_use(s, "openapi.hidden")?
+    let hide = std.meta.declared_use(s, "openapi.internal.hide")?
     let schema_trait = std.meta.declared_use(s, "openapi.Schema")?
     let param_trait = std.meta.declared_use(s, "openapi.ParamSchema")?
     let builder_def = std.meta.declared_use(s, "openapi.Builder")?
@@ -87,6 +92,8 @@ pub fn derive_operations(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.
     }
     let group = override_of(attrs, group_marker, ["name"], "name", openapi.internal.group_name(info.path), "")?
 
+    let all_hidden = attrs.any({ a => a.by.id == hidden_marker.id })
+
     let b = std.meta.builder(s)
     let text = std.meta.push_ty(mut b, std.meta.TyNode.Str)
     let builder_ty = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: builder_def, args: [] })
@@ -97,6 +104,13 @@ pub fn derive_operations(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.
         let child: Option<std.meta.Ty> = .None
         for p in op.sig.params {
             if std.meta.instance_item(s, p.ty, "http.At") is .Some(routes) { child = .Some(routes) }
+        }
+        if all_hidden || op.attrs.any({ a => a.by.id == hidden_marker.id }) {
+            if child.is_some() {
+                fail std.meta.Refused { field: name, reason: "`${op.sig.name}` mounts another service; put `@openapi.hidden` on that service instead" }
+            }
+            body = quote { $body; $hide(mut $out, $name) }
+            continue
         }
         for p in op.sig.params {
             if std.meta.instance_item(s, p.ty, "http.At") is .Some(_) { continue }

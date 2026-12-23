@@ -37,9 +37,9 @@ pub service Api {
     @openapi.operation(id: "permissions.list")
     fn permissions() -> Vec<blood_tickets.access.Permission>
 
-    @http.get(path: "/openapi.json", public: true, summary: "Describe every route")
-    @openapi.operation(id: "spec.get")
-    fn spec() -> http.Response
+    @http.mount(path: "/docs")
+    @openapi.mount(from: swagger_ui.Api.operations)
+    fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
 }
 
 /// The API's description, written while the app compiles.
@@ -74,7 +74,7 @@ pub layer Live: Api {
 
     fn permissions() -> Vec<blood_tickets.access.Permission> { blood_tickets.access.Permission.all() }
 
-    fn spec() -> http.Response {
-        http.Response.text(200, SPEC.clone()).with_content_type("application/json")
+    fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
+        provide { swagger_ui.Page("Tickets API", SPEC) } { swagger_ui.Api.handle(mut r) }
     }
 }

@@ -1,0 +1,45 @@
+/// The files the page loads. Not for apps to use directly.
+namespace swagger_ui.internal
+
+pub struct File {
+    pub name: str,
+    /// Its content type.
+    pub kind: str,
+    /// The start of its SHA-256, so its address changes when it does.
+    pub hash: str,
+    pub packed: str,
+}
+
+pub fn File.find(name: str) -> Option<File> {
+    if name == SCRIPT.name { .Some(SCRIPT) }
+        else if name == STYLE.name { .Some(STYLE) }
+        else if name == START.name { .Some(START) }
+        else { .None }
+}
+
+/// Where the page finds it. `base` leads from the page to its other routes.
+pub fn File.address(f: File, base: str) -> str { "${base}assets/${f.name}?v=${f.hash}" }
+
+/// `version` is the hash that was asked for. An address with the right one never changes, so
+/// browsers may keep it for good.
+pub fn File.answer(f: File, version: Option<str>, accept_encoding: Option<str>) -> http.Response {
+    // These only fail when files.blood was edited by hand.
+    let bytes = std.enc.base64_decode_vec(f.packed, .Standard) ?? return http.Response.status_problem(500)
+    let zipped = accepts_gzip(accept_encoding ?? "")
+    if !zipped { bytes = std.compress.gzip.decompress(bytes, std.compress.gzip.DEFAULT_MAX_OUT) ?? return http.Response.status_problem(500) }
+    let response = http.Response.bytes(200, bytes)
+        .with_content_type(f.kind)
+        .with_header("Cache-Control", if (version ?? "") == f.hash { "public, max-age=31536000, immutable" } else { "no-cache" })
+        .with_header("Vary", "Accept-Encoding")
+        .with_header("X-Content-Type-Options", "nosniff")
+    if zipped { response.with_header("Content-Encoding", "gzip") } else { response }
+}
+
+/// Whether `Accept-Encoding` names gzip without refusing it (`gzip;q=0`).
+priv fn accepts_gzip(header: str) -> bool {
+    let never: Vec<str> = ["q=0", "q=0.0", "q=0.00", "q=0.000"]
+    std.text.split(header, ",").any({ part =>
+        let words = std.text.split(part, ";")
+        std.text.trim(words[0]) == "gzip" && !(words.len() > 1 && never.contains(std.text.trim(words[1])))
+    })
+}

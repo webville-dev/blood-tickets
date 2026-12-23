@@ -8,13 +8,16 @@ priv const PROBLEM_COMPONENT: str = "\"ProblemDetails\":{\"type\":\"object\",\"p
 pub fn render(info: openapi.Info, contract: http.ApiContract, b: openapi.Builder) -> str {
     let out = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":${quoted(info.title)},\"version\":${quoted(info.version)}},\"paths\":{"
     let paths: Vec<str> = []
-    for e in contract.endpoints { if !paths.contains(e.path) { paths.push(e.path.clone()) } }
+    for i in 0..contract.endpoints.len() {
+        let path = contract.endpoints[i].path
+        if !b.operations[i].hidden && !paths.contains(path) { paths.push(path.clone()) }
+    }
     for p in 0..paths.len() {
         if p > 0 { out.push(",") }
         out.push("${quoted(paths[p])}:{")
         let first = true
         for i in 0..contract.endpoints.len() {
-            if contract.endpoints[i].path != paths[p] { continue }
+            if b.operations[i].hidden || contract.endpoints[i].path != paths[p] { continue }
             if !first { out.push(",") }
             first = false
             out.push(operation_json(contract.endpoints[i], b.operations[i], info.bearer))

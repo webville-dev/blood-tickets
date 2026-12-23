@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Writes internal/files.blood and licenses/ from start.js and the Swagger UI release below.
+# To upgrade: change both lines (`npm view swagger-ui-dist version dist.integrity`), run this, and
+# try the page in a browser. It fails when the download isn't the release named here.
+set -euo pipefail
+
+version=5.36.0
+integrity=sha512-Lt6/Kb0gXmLdiabLhvso4VdJP9V7qJWB0zh0gzeXUV3+CMOTzMmvpJRSXN7EAjfwixwmoi9ezDbLHiexC7lA9A==
+
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+curl -fsSL "https://registry.npmjs.org/swagger-ui-dist/-/swagger-ui-dist-$version.tgz" -o "$tmp/release.tgz"
+got="sha512-$(openssl dgst -sha512 -binary "$tmp/release.tgz" | base64 -w0)"
+if [[ $got != "$integrity" ]]; then
+  echo "swagger-ui-dist $version doesn't match its checksum: got $got" >&2
+  exit 1
+fi
+tar -xzf "$tmp/release.tgz" -C "$tmp"
+release=$tmp/package
+
+cp "$release/LICENSE" "$release/NOTICE" "$release/swagger-ui-bundle.js.LICENSE.txt" licenses/
+
+entry() { # name in Blood, file, content type
+  local packed=$tmp/packed.gz
+  gzip -9nc "$2" > "$packed"
+  printf '\npub const %s: File = File {\n' "$1"
+  printf '    name: "%s", kind: "%s", hash: "%s",\n' "$(basename "$2")" "$3" "$(sha256sum "$2" | cut -c1-16)"
+  printf '    packed: "%s",\n}\n' "$(base64 -w0 "$packed")"
+}
+
+{
+  echo "/// Swagger UI $version, gzipped and in base64 because Blood can't embed files. Written by"
+  echo "/// scripts/update; don't edit it."
+  echo "namespace swagger_ui.internal"
+  entry SCRIPT "$release/swagger-ui-bundle.js" "text/javascript; charset=utf-8"
+  entry STYLE "$release/swagger-ui.css" "text/css; charset=utf-8"
+  entry START start.js "text/javascript; charset=utf-8"
+} > "$tmp/files.blood"
+mv "$tmp/files.blood" internal/files.blood

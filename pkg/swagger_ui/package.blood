@@ -1,0 +1,10 @@
+/// `swagger_ui`: a page to read and try an API, with every file it needs inside the app
+/// (`namespace swagger_ui`).
+Package {
+    name: "swagger_ui"
+    src: "."
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "openapi", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

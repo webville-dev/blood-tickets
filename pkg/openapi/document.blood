@@ -19,6 +19,16 @@ pub fn document(info: Info, contract: http.ApiContract, b: Builder) -> str {
     openapi.internal.render(info, contract, b)
 }
 
+/// Answers with a [[document]]. A client that sends back the `ETag` it got, as browsers do, gets an
+/// empty 304 until the document changes.
+pub fn answer(document: str, if_none_match: Option<str>) -> http.Response {
+    let tag = "\"${std.enc.hex_str(std.crypto.sha256(document))}\""
+    let known = (if_none_match ?? "").contains(tag)
+    let response = if known { http.Response.empty(304) } else { http.Response.text(200, document.clone()) }
+    // `private`, because the app may only show its documentation to some people.
+    response.with_content_type("application/json").with_header("ETag", tag).with_header("Cache-Control", "private, no-cache")
+}
+
 /// What is wrong with the API's description, or an empty string. Assert that it is empty in a test,
 /// because a failed build only says `requires_violation`.
 pub fn check(contract: http.ApiContract, b: Builder) -> str {
@@ -27,7 +37,7 @@ pub fn check(contract: http.ApiContract, b: Builder) -> str {
         return "http has ${contract.endpoints.len()} routes but openapi found ${b.operations.len()}"
     }
     for i in 0..b.operations.len() {
-        if contract.endpoints[i].operation != b.operations[i].function { return "http and openapi disagree on the route `${b.operations[i].id}`" }
+        if contract.endpoints[i].operation != b.operations[i].function { return "http and openapi disagree on the route `${b.operations[i].function}`" }
     }
     ""
 }

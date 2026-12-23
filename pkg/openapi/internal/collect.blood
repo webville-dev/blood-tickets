@@ -132,6 +132,14 @@ pub fn operation(mut b: openapi.Builder, id: str, permission: str, function: str
     b.invalid_body = ""
 }
 
+/// A route that isn't in the document.
+pub fn hide(mut b: openapi.Builder, function: str) {
+    b.operations.push(Operation {
+        id: "", permission: "", function: function.clone(), doc: "", answer: .Any, response: "",
+        inputs: [], failures: [], invalid_body: "", hidden: true,
+    })
+}
+
 /// Top-level keys of a JSON object, in order, still escaped.
 priv fn keys(json: str) -> Vec<str> {
     let out: Vec<str> = []

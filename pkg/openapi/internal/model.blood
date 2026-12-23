@@ -26,6 +26,8 @@ pub struct Operation {
     pub failures: Vec<Failure>,
     pub permission: str,
     pub invalid_body: str,
+    /// Only counted, to match against `http`'s contract.
+    pub hidden: bool = false,
 }
 
 pub struct Property {

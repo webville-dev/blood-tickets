@@ -46,6 +46,21 @@ test "every route is described once, under its own name" {
 
 Keep the test: a mistake also stops the build, but the build only says `requires_violation`.
 
+## Serving it
+
+[`swagger_ui`](../swagger_ui/README.md) serves the document with a page to read and try it. To serve only the document:
+
+```blood
+@http.get(path: "/openapi.json", public: true)
+@http.headers(if_none_match: "If-None-Match")
+@openapi.hidden
+fn spec(if_none_match: Option<str>) -> http.Response
+
+fn spec(if_none_match: Option<str>) -> http.Response { openapi.answer(SPEC, if_none_match) }
+```
+
+`openapi.answer` lets browsers keep it until it changes. `@openapi.hidden`, on a route or a whole service, leaves it and the types only it uses out of the document.
+
 ## Names
 
 | | Usual | Change it with |
