@@ -1,57 +1,70 @@
 namespace blood_tickets.orgs
 
-pub layer Live: Api {
-    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Org> { paging.of(all()) }
-
-    fn create(move input: validate.Input<New>) -> Org fails { http.Answered } {
-        let new = input.valid()?
-        if taken(new.slug, .None) { fail validate.reject("slug", "is already taken") }
-        Org {
-            id: blood_tickets.dummy.NEW_ID, name: new.name.clone(), slug: new.slug.clone(), role: .Owner,
-            created_at: blood_tickets.dummy.NOW,
-        }
+pub layer Live: Api needs { blood_tickets.Services } {
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Org> fails { blood_tickets.database.Failed } {
+        paging.read<Org>(yours(), sql"o.id")?
     }
 
-    fn get(org: u64) -> Org fails { std.NotFound } { find(org)? }
+    fn create(move input: validate.Input<New>) -> Org fails { blood_tickets.users.SignedOut, http.Answered, blood_tickets.database.Failed } {
+        let new = input.valid()?
+        if taken(new.slug, .None)? { fail validate.reject("slug", "is already taken") }
+        let id = add(new.name, new.slug, blood_tickets.users.current()?.id)?
+        find(id) ?? fail .Broken
+    }
 
-    fn update(org: u64, move input: validate.Input<Update>) -> Org fails { std.NotFound, http.Answered } {
+    fn get(org: u64) -> Org fails { std.NotFound, blood_tickets.database.Failed } { find(org)? }
+
+    fn update(org: u64, move input: validate.Input<Update>) -> Org fails { std.NotFound, http.Answered, blood_tickets.database.Failed } {
         let changes = input.valid()?
         let found = find(org)?
         if changes.name is .Set { value } { found.name = value.clone() }
         if changes.slug is .Set { value } {
-            if taken(value, .Some(org)) { fail validate.reject("slug", "is already taken") }
+            if taken(value, .Some(org))? { fail validate.reject("slug", "is already taken") }
             found.slug = value.clone()
         }
+        let _ = blood_tickets.database.run(sql"update orgs set name = ${found.name}, slug = ${found.slug} where id = ${org}")?
         found
     }
 
-    fn delete(org: u64) -> () fails { std.NotFound } {
+    fn delete(org: u64) -> () fails { std.NotFound, blood_tickets.database.Failed } {
         let _ = find(org)?
+        let _ = blood_tickets.database.run(sql"delete from orgs where id = ${org}")?
     }
 
-    fn tickets(org: u64, project: Vec<u64>, filter: blood_tickets.tickets.Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<blood_tickets.tickets.Ticket> fails { std.NotFound } {
+    fn tickets(org: u64, project: Vec<u64>, filter: blood_tickets.tickets.Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<blood_tickets.tickets.Ticket> fails { std.NotFound, blood_tickets.database.Failed } {
         let _ = find(org)?
-        let projects = [id for id in blood_tickets.projects.open_in(org) if project.len() == 0 || project.contains(id)]
-        paging.of(filter.apply(projects))
+        let projects = if project.len() == 0 { sql"" } else { sql"and ${sql.in_list(sql"p.id", project)}" }
+        filter.read(sql"p.org_id = ${org} and p.archived_at is null ${projects}", paging)?
     }
 
     fn members(org: u64, mut r: http.At<blood_tickets.members.Api.Routes>) -> http.Response {
-        if !exists(org) { return http.Response.status_problem(404) }
+        if refused(org) is .Some(answer) { return answer }
         provide { Scope(org), blood_tickets.members.Live } { blood_tickets.members.Api.handle(mut r) }
     }
 
     fn invitations(org: u64, mut r: http.At<blood_tickets.invitations.Api.Routes>) -> http.Response {
-        if !exists(org) { return http.Response.status_problem(404) }
+        if refused(org) is .Some(answer) { return answer }
         provide { Scope(org), blood_tickets.invitations.Live } { blood_tickets.invitations.Api.handle(mut r) }
     }
 
     fn teams(org: u64, mut r: http.At<blood_tickets.teams.Api.Routes>) -> http.Response {
-        if !exists(org) { return http.Response.status_problem(404) }
+        if refused(org) is .Some(answer) { return answer }
         provide { Scope(org), blood_tickets.teams.Live } { blood_tickets.teams.Api.handle(mut r) }
     }
 
     fn projects(org: u64, mut r: http.At<blood_tickets.projects.Api.Routes>) -> http.Response {
-        if !exists(org) { return http.Response.status_problem(404) }
+        if refused(org) is .Some(answer) { return answer }
         provide { Scope(org), blood_tickets.projects.Live } { blood_tickets.projects.Api.handle(mut r) }
+    }
+}
+
+/// The answer to anything under an org that can't be reached.
+priv fn refused(org: u64) -> Option<http.Response> needs { blood_tickets.database.Queries } {
+    try {
+        let _ = find(org)?
+        .None
+    } catch {
+        std.NotFound { .. } => .Some(http.Response.status_problem(404)),
+        e => .Some(http.Response.status_problem(http.status_of(e))),
     }
 }

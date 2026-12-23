@@ -1,20 +1,23 @@
 namespace blood_tickets.users
 
-pub layer Live: Api {
-    fn get() -> User { current() }
+pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Random } {
+    fn get() -> User fails { SignedOut, blood_tickets.database.Failed } { current()? }
 
-    fn update(move input: validate.Input<Update>) -> User fails { http.Answered } {
+    fn update(move input: validate.Input<Update>) -> User fails { SignedOut, http.Answered, blood_tickets.database.Failed } {
         let changes = input.valid()?
-        let user = current()
+        let user = current()?
         if changes.name is .Set { value } { user.name = value.clone() }
         changes.avatar_url.clone().apply(mut user.avatar_url)
+        let _ = blood_tickets.database.run(sql"
+            update users set name = ${user.name}, avatar_url = ${user.avatar_url} where id = ${user.id}
+        ")?
         user
     }
 
-    fn change_password(move input: validate.Input<ChangePassword>) -> () fails { http.Answered } {
+    fn change_password(move input: validate.Input<ChangePassword>) -> () fails { SignedOut, http.Answered, blood_tickets.database.Failed } {
         let passwords = input.valid()?
-        if passwords.current_password != blood_tickets.dummy.PASSWORD {
-            fail validate.reject("currentPassword", "isn't your password")
-        }
+        let me = current()?.id
+        if !has_password(me, passwords.current_password)? { fail validate.reject("currentPassword", "isn't your password") }
+        set_password(me, passwords.new_password)?
     }
 }

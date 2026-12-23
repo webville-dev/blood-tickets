@@ -1,28 +1,42 @@
 namespace blood_tickets.users
 
-priv fn all() -> Vec<User> {
-    [row(1, "tariro@example.com", "Tariro Moyo"), row(2, "sam@example.com", "Sam Okafor"), row(3, "lena@example.com", "Lena Fischer")]
+/// Whoever is asking: always the first user, until requests have to come with a login.
+pub fn current_id() -> u64 { 1 }
+
+pub fn current() -> User needs { blood_tickets.database.Queries } fails { SignedOut, blood_tickets.database.Failed } {
+    blood_tickets.database.first<User>(select(current_id()))? ?? fail SignedOut {}
 }
 
-priv fn row(id: u64, email: str, name: str) -> User {
-    User {
-        id, email: email.clone(), email_verified: true, name: name.clone(), avatar_url: .None,
-        created_at: blood_tickets.dummy.SEEDED,
-    }
+/// The account of someone who exists.
+pub fn account(id: u64) -> User needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.one<User>(select(id))?
 }
 
-/// Whoever is asking.
-pub fn current() -> User { find(blood_tickets.dummy.CURRENT_USER) }
+priv fn select(id: u64) -> sql.Query {
+    sql"select id, email, email_verified, name, avatar_url, created_at from users where id = ${id}"
+}
 
-/// The made-up rows only name users who exist.
-priv fn find(id: u64) -> User { all().find({ u => u.id == id }) ?? row(id, "gone@example.com", "Deleted user") }
-
-pub fn person(id: u64) -> Person { find(id).as_person() }
+pub fn person(id: u64) -> Person needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } { account(id)?.as_person() }
 
 pub fn User.as_person(user: User) -> Person {
     Person { id: user.id, name: user.name.clone(), avatar_url: user.avatar_url.clone() }
 }
 
-pub fn email_of(id: u64) -> str { find(id).email.clone() }
+/// The ID of whoever has this address.
+pub fn with_email(email: str) -> Option<u64> needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.first<Id>(sql"select id from users where email = ${email}")?.map({ move found => found.id })
+}
 
-pub fn has_email(email: str) -> bool { all().any({ u => u.email == email }) }
+@derive(Copy, sql.Row)
+priv struct Id { id: u64 }
+
+/// Whether this is the user's password.
+pub fn has_password(id: u64, password: str) -> bool needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    let stored = blood_tickets.database.value<str>(sql"select password_hash from users where id = ${id}")?
+    blood_tickets.secrets.matches(password, stored)
+}
+
+pub fn set_password(id: u64, password: str) needs { blood_tickets.database.Queries, std.sys.Random } fails { blood_tickets.database.Failed } {
+    let hash = blood_tickets.secrets.hash(password)?
+    let _ = blood_tickets.database.run(sql"update users set password_hash = ${hash} where id = ${id}")?
+}

@@ -20,13 +20,14 @@ pub service Api {
     @http.post(path: "/invitations/preview", public: true, summary: "Show an invitation before accepting it")
     @http.body(input)
     @openapi.operation(id: "invitations.preview")
-    fn preview_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.invitations.Preview fails { blood_tickets.invitations.Expired, http.Answered }
+    fn preview_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.invitations.Preview fails { blood_tickets.invitations.Expired, http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/invitations/accept", summary: "Join an org you were invited to")
     @http.body(input)
     @openapi.operation(id: "invitations.accept")
     fn accept_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.members.Member fails {
-        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, http.Answered,
+        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, blood_tickets.users.SignedOut, http.Answered,
+        blood_tickets.database.Failed,
     }
 
     @http.get(path: "/roles", public: true, summary: "List roles and their permissions")
@@ -45,6 +46,11 @@ pub service Api {
     @http.get(path: "/health", public: true)
     @openapi.hidden
     fn health() -> str
+
+    /// Whether it can answer requests too, which takes a working database.
+    @http.get(path: "/ready", public: true)
+    @openapi.hidden
+    fn ready() -> str fails { blood_tickets.database.Failed }
 }
 
 /// The API's description, written while the app compiles.
@@ -52,7 +58,7 @@ pub const SPEC: str = openapi.document(
     openapi.Info { title: "Tickets API", version: "0.1.0", bearer: true }, Api.contract(), Api.description(),
 )
 
-pub layer Live: Api {
+pub layer Live: Api needs { Services } {
     fn auth(mut r: http.At<blood_tickets.auth.Api.Routes>) -> http.Response {
         provide { blood_tickets.auth.Live } { blood_tickets.auth.Api.handle(mut r) }
     }
@@ -65,12 +71,13 @@ pub layer Live: Api {
         provide { blood_tickets.orgs.Live } { blood_tickets.orgs.Api.handle(mut r) }
     }
 
-    fn preview_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.invitations.Preview fails { blood_tickets.invitations.Expired, http.Answered } {
+    fn preview_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.invitations.Preview fails { blood_tickets.invitations.Expired, http.Answered, blood_tickets.database.Failed } {
         blood_tickets.invitations.preview(move input)?
     }
 
     fn accept_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.members.Member fails {
-        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, http.Answered,
+        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, blood_tickets.users.SignedOut, http.Answered,
+        blood_tickets.database.Failed,
     } {
         blood_tickets.invitations.accept(move input)?
     }
@@ -84,4 +91,9 @@ pub layer Live: Api {
     }
 
     fn health() -> str { "ok" }
+
+    fn ready() -> str fails { blood_tickets.database.Failed } {
+        let _ = blood_tickets.database.value<u64>(sql"select count(*) from schema_migrations")?
+        "ok"
+    }
 }

@@ -7,30 +7,30 @@ pub service Api {
     @http.get(path: "/", summary: "List a project's tickets")
     @http.query_struct(filter, paging)
     @openapi.operation(permission: "tickets.read")
-    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Ticket>
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Ticket> fails { blood_tickets.database.Failed }
 
     @http.post(path: "/", status: 201, summary: "Create a ticket")
     @http.body(input)
     @openapi.operation(permission: "tickets.create")
-    fn create(move input: validate.Input<New>) -> Ticket fails { blood_tickets.projects.Archived, http.Answered }
+    fn create(move input: validate.Input<New>) -> Ticket fails { blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed }
 
     @http.get(path: "/{number}", summary: "Show a ticket")
     @openapi.operation(permission: "tickets.read")
-    fn get(number: u32) -> Ticket fails { std.NotFound }
+    fn get(number: u32) -> Ticket fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.patch(path: "/{number}", summary: "Update a ticket")
     @http.body(input)
     @openapi.operation(permission: "tickets.update")
-    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, blood_tickets.projects.Archived, http.Answered }
+    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed }
 
     @http.delete(path: "/{number}", summary: "Delete a ticket")
     @openapi.operation(permission: "tickets.delete")
-    fn delete(number: u32) -> () fails { std.NotFound, blood_tickets.projects.Archived }
+    fn delete(number: u32) -> () fails { std.NotFound, blood_tickets.projects.Archived, blood_tickets.database.Failed }
 
     @http.get(path: "/{number}/history", summary: "List what happened to a ticket, newest first")
     @http.query_struct(paging)
     @openapi.operation(permission: "tickets.read")
-    fn history(number: u32, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Event> fails { std.NotFound }
+    fn history(number: u32, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Event> fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.mount(path: "/{number}/comments")
     @openapi.mount(from: blood_tickets.comments.Api.operations)

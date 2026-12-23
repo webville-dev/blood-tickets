@@ -1,42 +1,48 @@
 namespace blood_tickets.members
 
-pub layer Live: Api needs { blood_tickets.orgs.Current } {
-    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member> {
-        let org = blood_tickets.orgs.Current.id()
-        paging.of([m.clone() for m in all() if m.org_id == org && filter.matches(m)])
+pub layer Live: Api needs { blood_tickets.database.Queries, blood_tickets.orgs.Current } {
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member> fails { blood_tickets.database.Failed } {
+        let where = sql.and_all([
+            sql"m.org_id = ${blood_tickets.orgs.Current.id()}",
+            sql.opt(filter.role, { role => sql"m.role = ${blood_tickets.database.name_of(role)}" }),
+            sql.opt(filter.q, { q => sql"(${blood_tickets.database.contains(sql"u.name", q)} or ${blood_tickets.database.contains(sql"u.email", q)})" }),
+        ])
+        paging.read<Row>(select(where), sql"m.user_id")?.map({ row => from_row(row) })
     }
 
-    fn update(user: u64, move input: validate.Input<Update>) -> Member fails { std.NotFound, NotAnOwner, LastOwner, http.Answered } {
+    fn update(user: u64, move input: validate.Input<Update>) -> Member fails { std.NotFound, NotAnOwner, LastOwner, http.Answered, blood_tickets.database.Failed } {
         let changes = input.valid()?
         let member = find(blood_tickets.orgs.Current.id(), user)?
-        if changes.role != member.role {
-            if changes.role == .Owner || member.role == .Owner { owners_only(member.org_id)? }
-            keep_an_owner(member)?
-        }
+        if changes.role == member.role { return member }
+        if changes.role == .Owner || member.role == .Owner { owners_only(member.org_id)? }
+        keep_an_owner(member)?
+        let _ = blood_tickets.database.run(sql"
+            update org_members set role = ${blood_tickets.database.name_of(changes.role)}
+            where org_id = ${member.org_id} and user_id = ${user}
+        ")?
         member.role = changes.role
         member
     }
 
-    fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner } {
+    fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner, blood_tickets.database.Failed } {
         let member = find(blood_tickets.orgs.Current.id(), user)?
         if member.role == .Owner { owners_only(member.org_id)? }
         keep_an_owner(member)?
+        // This takes them off the org's teams too.
+        let _ = blood_tickets.database.run(sql"delete from org_members where org_id = ${member.org_id} and user_id = ${user}")?
     }
 }
 
-priv fn Filter.matches(filter: Filter, m: Member) -> bool {
-    let role_fits = match filter.role { .Some(role) => m.role == role, .None => true }
-    let words_fit = match filter.q { .Some(q) => blood_tickets.dummy.found_in(q, m.user.name) || blood_tickets.dummy.found_in(q, m.email), .None => true }
-    role_fits && words_fit
-}
-
 /// An admin could otherwise make themselves an owner.
-priv fn owners_only(org: u64) -> () fails { NotAnOwner } {
-    let me = all().find({ m => m.org_id == org && m.user.id == blood_tickets.dummy.CURRENT_USER && m.role == .Owner })
-    if me.is_none() { fail NotAnOwner {} }
+priv fn owners_only(org: u64) -> () needs { blood_tickets.database.Queries } fails { NotAnOwner, blood_tickets.database.Failed } {
+    if !has_owner(sql"org_id = ${org} and user_id = ${blood_tickets.users.current_id()}")? { fail NotAnOwner {} }
 }
 
-priv fn keep_an_owner(leaving: Member) -> () fails { LastOwner } {
+priv fn keep_an_owner(leaving: Member) -> () needs { blood_tickets.database.Queries } fails { LastOwner, blood_tickets.database.Failed } {
     if leaving.role != .Owner { return () }
-    if !all().any({ m => m.org_id == leaving.org_id && m.role == .Owner && m.user.id != leaving.user.id }) { fail LastOwner {} }
+    if !has_owner(sql"org_id = ${leaving.org_id} and user_id <> ${leaving.user.id}")? { fail LastOwner {} }
+}
+
+priv fn has_owner(where: sql.Query) -> bool needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.value<bool>(sql"select exists (select 1 from org_members where role = 'OWNER' and ${where})")?
 }

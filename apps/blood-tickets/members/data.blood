@@ -1,27 +1,55 @@
 namespace blood_tickets.members
 
-/// Lena is in Acme without being on any of its teams.
-priv fn all() -> Vec<Member> { [row(1, 1, .Owner), row(1, 2, .Admin), row(1, 3, .Member), row(2, 1, .Member)] }
+@derive(sql.Row)
+priv struct Row {
+    org_id: u64,
+    user_id: u64,
+    name: str,
+    avatar_url: Option<str>,
+    email: str,
+    role: blood_tickets.access.Role,
+    joined_at: str,
+}
 
-priv fn row(org: u64, user: u64, role: blood_tickets.access.Role) -> Member {
+priv fn from_row(row: Row) -> Member {
     Member {
-        org_id: org, user: blood_tickets.users.person(user), email: blood_tickets.users.email_of(user), role,
-        joined_at: blood_tickets.dummy.SEEDED,
+        org_id: row.org_id,
+        user: blood_tickets.users.Person { id: row.user_id, name: row.name.clone(), avatar_url: row.avatar_url.clone() },
+        email: row.email.clone(), role: row.role, joined_at: row.joined_at.clone(),
     }
 }
 
-pub fn find(org: u64, user: u64) -> Member fails { std.NotFound } {
-    all().find({ m => m.org_id == org && m.user.id == user }) ?? fail std.NotFound {}
+priv fn select(where: sql.Query) -> sql.Query {
+    sql"
+        select m.org_id, m.user_id, u.name, u.avatar_url, u.email, m.role, m.joined_at
+        from org_members m join users u on u.id = m.user_id
+        where ${where}
+    "
 }
 
-pub fn exists(org: u64, user: u64) -> bool { all().any({ m => m.org_id == org && m.user.id == user }) }
+pub fn find(org: u64, user: u64) -> Member needs { blood_tickets.database.Queries } fails { std.NotFound, blood_tickets.database.Failed } {
+    let row = blood_tickets.database.first<Row>(select(sql"m.org_id = ${org} and m.user_id = ${user}"))?
+    from_row(row ?? fail std.NotFound {})
+}
 
-pub fn has_email(org: u64, email: str) -> bool { all().any({ m => m.org_id == org && m.email == email }) }
+/// Puts someone in an org. Nothing changes when they are in it already.
+pub fn add(org: u64, user: u64, role: blood_tickets.access.Role) needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
+    let _ = blood_tickets.database.run(sql"
+        insert into org_members (org_id, user_id, role, joined_at)
+        values (${org}, ${user}, ${blood_tickets.database.name_of(role)}, ${blood_tickets.clock.now()})
+        on conflict do nothing
+    ")?
+}
+
+pub fn exists(org: u64, user: u64) -> bool needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.value<bool>(sql"select exists (select 1 from org_members where org_id = ${org} and user_id = ${user})")?
+}
+
+pub fn has_email(org: u64, email: str) -> bool needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    match blood_tickets.users.with_email(email)? { .Some(user) => exists(org, user)?, .None => false }
+}
 
 /// What you may do in an org. Nothing when you aren't in it.
-pub fn permissions(org: u64) -> Vec<blood_tickets.access.Permission> {
-    match all().find({ m => m.org_id == org && m.user.id == blood_tickets.dummy.CURRENT_USER }) {
-        .Some(me) => me.role.permissions(),
-        .None => [],
-    }
+pub fn permissions(org: u64) -> Vec<blood_tickets.access.Permission> needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    try { find(org, blood_tickets.users.current_id())?.role.permissions() } catch { std.NotFound { .. } => [], _ => ? }
 }

@@ -1,6 +1,6 @@
 namespace blood_tickets.teams
 
-@derive(Eq, Show, std.Json, openapi.Schema)
+@derive(Eq, Show, std.Json, openapi.Schema, sql.Row)
 @std.Json(rename_all: "camelCase")
 pub struct Team { id: u64, org_id: u64, name: str, @openapi.Schema(format: "date-time") created_at: str }
 

@@ -5,28 +5,28 @@ namespace blood_tickets.auth
 pub service Api {
     @http.post(path: "/sign-up", status: 201, public: true, summary: "Create an account")
     @http.body(input)
-    fn sign_up(move input: validate.Input<SignUp>) -> Session fails { http.Answered }
+    fn sign_up(move input: validate.Input<SignUp>) -> Session fails { http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/login", public: true, summary: "Log in")
     @http.body(input)
-    fn login(move input: validate.Input<Login>) -> Session fails { WrongLogin, http.Answered }
+    fn login(move input: validate.Input<Login>) -> Session fails { WrongLogin, http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/logout", status: 204, summary: "Log out")
-    fn logout() -> ()
+    fn logout() -> () fails { blood_tickets.database.Failed }
 
     /// Answers the same whether or not the address has an account.
     @http.post(path: "/password/forgot", status: 204, public: true, summary: "Email a link to choose a new password")
     @http.body(input)
-    fn forgot_password(move input: validate.Input<ForgotPassword>) -> () fails { http.Answered }
+    fn forgot_password(move input: validate.Input<ForgotPassword>) -> () fails { http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/password/reset", status: 204, public: true, summary: "Choose a new password")
     @http.body(input)
-    fn reset_password(move input: validate.Input<ResetPassword>) -> () fails { LinkExpired, http.Answered }
+    fn reset_password(move input: validate.Input<ResetPassword>) -> () fails { LinkExpired, http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/email/verify", status: 204, public: true, summary: "Verify an email address")
     @http.body(input)
-    fn verify_email(move input: validate.Input<VerifyEmail>) -> () fails { LinkExpired, http.Answered }
+    fn verify_email(move input: validate.Input<VerifyEmail>) -> () fails { LinkExpired, http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/email/resend", status: 204, summary: "Email the verification link again")
-    fn resend_verification() -> () fails { AlreadyVerified }
+    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.users.SignedOut, blood_tickets.database.Failed }
 }

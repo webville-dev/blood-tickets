@@ -1,17 +1,56 @@
 namespace blood_tickets.orgs
 
-priv fn all() -> Vec<Org> {
-    [
-        Org { id: 1, name: "Acme", slug: "acme", role: .Owner, created_at: blood_tickets.dummy.SEEDED },
-        Org { id: 2, name: "Globex", slug: "globex", role: .Member, created_at: blood_tickets.dummy.SEEDED },
-    ]
+/// The orgs you are in. Anyone else's might as well not exist.
+priv fn yours() -> sql.Query {
+    sql"
+        select o.id, o.name, o.slug, m.role, o.created_at
+        from orgs o join org_members m on m.org_id = o.id and m.user_id = ${blood_tickets.users.current_id()}
+    "
 }
 
-priv fn find(id: u64) -> Org fails { std.NotFound } {
-    all().find({ o => o.id == id }) ?? fail std.NotFound {}
+priv fn find(id: u64) -> Org needs { blood_tickets.database.Queries } fails { std.NotFound, blood_tickets.database.Failed } {
+    blood_tickets.database.first<Org>(sql"${yours()} where o.id = ${id}")? ?? fail std.NotFound {}
 }
-
-priv fn exists(id: u64) -> bool { all().any({ o => o.id == id }) }
 
 /// Whether an org other than `except` has this slug.
-priv fn taken(slug: str, except: Option<u64>) -> bool { all().any({ o => o.slug == slug && except != Option.Some(o.id) }) }
+priv fn taken(slug: str, except: Option<u64>) -> bool needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.value<bool>(sql"select exists (select 1 from orgs where slug = ${slug} and id is not ${except})")?
+}
+
+/// Creates an org with its first owner.
+pub fn add(name: str, slug: str, owner: u64) -> u64 needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
+    let id = blood_tickets.database.add(sql"
+        insert into orgs (name, slug, created_at) values (${name}, ${slug}, ${blood_tickets.clock.now()}) returning id
+    ")?
+    blood_tickets.members.add(id, owner, .Owner)?
+    id
+}
+
+/// A slug made from a name that no org has yet: `acme-labs`, or `acme-labs-2` when that is taken.
+pub fn free_slug(name: str) -> str needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    let base = slug_of(name)
+    let slug = base.clone()
+    let n: u64 = 2
+    while taken(slug, .None)? {
+        slug = "${base}-${n}"
+        n += 1
+    }
+    slug
+}
+
+/// At most 40 characters, which leaves room for a number.
+priv fn slug_of(name: str) -> str {
+    let out = ""
+    let lower = std.text.lower(name)
+    for i in 0..lower.len() {
+        if out.len() == 40 { break }
+        let c = lower.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            std.text.push_byte(mut out, c)
+        } else if out != "" && !std.text.ends_with(out, "-") {
+            out.push("-")
+        }
+    }
+    if std.text.ends_with(out, "-") { out = out[0..out.len() - 1].clone() }
+    if out == "" { "org" } else { out }
+}

@@ -7,34 +7,34 @@ pub service Api {
     @http.get(path: "/", summary: "List projects")
     @http.query_struct(filter, paging)
     @openapi.operation(permission: "projects.read")
-    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Project>
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Project> fails { blood_tickets.database.Failed }
 
     @http.post(path: "/", status: 201, summary: "Create a project")
     @http.body(input)
     @openapi.operation(permission: "projects.create")
-    fn create(move input: validate.Input<New>) -> Project fails { http.Answered }
+    fn create(move input: validate.Input<New>) -> Project fails { http.Answered, blood_tickets.database.Failed }
 
     @http.get(path: "/{project}", summary: "Show a project")
     @openapi.operation(permission: "projects.read")
-    fn get(project: u64) -> Project fails { std.NotFound }
+    fn get(project: u64) -> Project fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.patch(path: "/{project}", summary: "Update a project")
     @http.body(input)
     @openapi.operation(permission: "projects.update")
-    fn update(project: u64, move input: validate.Input<Update>) -> Project fails { std.NotFound, http.Answered }
+    fn update(project: u64, move input: validate.Input<Update>) -> Project fails { std.NotFound, http.Answered, blood_tickets.database.Failed }
 
     /// Archived projects are left out of lists and searches, and nothing in them can change.
     @http.post(path: "/{project}/archive", summary: "Archive a project")
     @openapi.operation(permission: "projects.update")
-    fn archive(project: u64) -> Project fails { std.NotFound }
+    fn archive(project: u64) -> Project fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.post(path: "/{project}/unarchive", summary: "Bring back an archived project")
     @openapi.operation(permission: "projects.update")
-    fn unarchive(project: u64) -> Project fails { std.NotFound }
+    fn unarchive(project: u64) -> Project fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.delete(path: "/{project}", summary: "Delete a project")
     @openapi.operation(permission: "projects.delete")
-    fn delete(project: u64) -> () fails { std.NotFound }
+    fn delete(project: u64) -> () fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.mount(path: "/{project}/tickets")
     @openapi.mount(from: blood_tickets.tickets.Api.operations)

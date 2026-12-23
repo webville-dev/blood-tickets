@@ -1,53 +1,55 @@
 namespace blood_tickets.invitations
 
-pub layer Live: Api needs { blood_tickets.orgs.Current } {
-    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Invitation> {
-        let org = blood_tickets.orgs.Current.id()
-        paging.of([i.clone() for i in all() if i.org_id == org])
+pub layer Live: Api needs { blood_tickets.Services, blood_tickets.orgs.Current } {
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Invitation> fails { blood_tickets.database.Failed } {
+        paging.read<Row>(select(sql"i.org_id = ${blood_tickets.orgs.Current.id()}"), sql"i.id")?.map({ row => from_row(row) })
     }
 
-    fn create(move input: validate.Input<New>) -> Invitation fails { http.Answered } {
+    fn create(move input: validate.Input<New>) -> Invitation fails { http.Answered, blood_tickets.database.Failed } {
         let new = input.valid()?
         let org = blood_tickets.orgs.Current.id()
-        if blood_tickets.members.has_email(org, new.email) { fail validate.reject("email", "is already a member") }
-        if all().any({ i => i.org_id == org && i.email == new.email }) { fail validate.reject("email", "is already invited") }
-        Invitation {
-            id: blood_tickets.dummy.NEW_ID,
-            org_id: org,
-            invited_by: blood_tickets.users.current().as_person(),
-            email: new.email.clone(),
-            role: new.role,
-            expires_at: IN_A_WEEK,
-            created_at: blood_tickets.dummy.NOW,
+        if blood_tickets.members.has_email(org, new.email)? { fail validate.reject("email", "is already a member") }
+        if blood_tickets.database.value<bool>(sql"select exists (${select(sql"i.org_id = ${org} and i.email = ${new.email}")})")? {
+            fail validate.reject("email", "is already invited")
         }
+        let now = blood_tickets.clock.now()
+        // `send` replaces the token and when it expires.
+        let id = blood_tickets.database.add(sql"
+            insert into invitations (org_id, invited_by, email, role, token_hash, expires_at, created_at)
+            values (${org}, ${blood_tickets.users.current_id()}, ${new.email}, ${blood_tickets.database.name_of(new.role)}, '', ${now}, ${now})
+            returning id
+        ")?
+        send(id)?
+        from_row(find(org, id) ?? fail .Broken)
     }
 
-    fn resend(invitation: u64) -> Invitation fails { std.NotFound } {
-        let found = find(blood_tickets.orgs.Current.id(), invitation)?
-        found.expires_at = IN_A_WEEK
-        found
+    fn resend(invitation: u64) -> Invitation fails { std.NotFound, blood_tickets.database.Failed } {
+        let org = blood_tickets.orgs.Current.id()
+        let _ = find(org, invitation)?
+        send(invitation)?
+        from_row(find(org, invitation)?)
     }
 
-    fn revoke(invitation: u64) -> () fails { std.NotFound } {
+    fn revoke(invitation: u64) -> () fails { std.NotFound, blood_tickets.database.Failed } {
         let _ = find(blood_tickets.orgs.Current.id(), invitation)?
+        let _ = blood_tickets.database.run(sql"delete from invitations where id = ${invitation}")?
     }
 }
 
-pub fn preview(move input: validate.Input<Token>) -> Preview fails { Expired, http.Answered } {
+pub fn preview(move input: validate.Input<Token>) -> Preview needs { blood_tickets.database.Queries, std.sys.Clock } fails { Expired, http.Answered, blood_tickets.database.Failed } {
     let found = opened(input.valid()?.token)?
     Preview {
-        org_name: "Acme", invited_by: found.invited_by.clone(), email: found.email.clone(), role: found.role,
+        org_name: found.org_name.clone(), invited_by: inviter_of(found), email: found.email.clone(), role: found.role,
         expires_at: found.expires_at.clone(),
     }
 }
 
-pub fn accept(move input: validate.Input<Token>) -> blood_tickets.members.Member fails { Expired, ForSomeoneElse, http.Answered } {
-    let found = opened(input.valid()?.token)?
-    let me = blood_tickets.users.current()
-    if me.email != found.email { fail ForSomeoneElse {} }
-    blood_tickets.members.Member {
-        org_id: found.org_id, user: me.as_person(), email: me.email.clone(),
-        role: match found.role { .Admin => blood_tickets.access.Role.Admin, .Member => blood_tickets.access.Role.Member },
-        joined_at: blood_tickets.dummy.NOW,
-    }
+pub fn accept(move input: validate.Input<Token>) -> blood_tickets.members.Member needs { blood_tickets.database.Queries, std.sys.Clock } fails {
+    Expired, ForSomeoneElse, blood_tickets.users.SignedOut, http.Answered, blood_tickets.database.Failed,
+} {
+    let token = input.valid()?.token
+    let me = blood_tickets.users.current()?
+    if !is_for(token, me.email)? { fail ForSomeoneElse {} }
+    let org = use_up(token, me.id)?
+    blood_tickets.members.find(org, me.id) ?? fail .Broken
 }

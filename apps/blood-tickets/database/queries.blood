@@ -1,0 +1,83 @@
+namespace blood_tickets.database
+
+/// What running a query takes.
+pub bundle Queries = { sql.Db, std.Log }
+
+/// The database couldn't answer. The reason is logged, and whoever asked only learns that it
+/// failed.
+@derive(Copy, Eq, Show)
+pub enum Failed {
+    /// Something else is writing to it. Trying again can work.
+    Busy,
+    Broken,
+    /// It was asked about an ID bigger than any it can have, so there is no such thing.
+    NoSuchId,
+}
+
+impl http.Status for Failed {
+    fn status(e: Self) -> u16 { match e { .Busy => 503, .Broken => 500, .NoSuchId => 404 } }
+}
+
+/// Any route can fail this way, so the API's description doesn't repeat it for each one.
+impl openapi.Failure for Failed { fn answers(mut _b: openapi.Builder) { () } }
+
+/// Every row.
+pub fn all<R: sql.Row>(q: sql.Query) -> Vec<R> needs { Queries } fails { Failed } {
+    try { q.query_as<R>()? } catch { e => fail failed(e, q) }
+}
+
+/// The row, if there is one.
+pub fn first<R: sql.Row>(q: sql.Query) -> Option<R> needs { Queries } fails { Failed } {
+    try { q.query_opt<R>()? } catch { e => fail failed(e, q) }
+}
+
+/// A row that must be there.
+pub fn one<R: sql.Row>(q: sql.Query) -> R needs { Queries } fails { Failed } {
+    try { q.query_one<R>()? } catch { e => fail failed(e, q) }
+}
+
+/// The only value of the only row: a count, or whether something `exists (..)`.
+pub fn value<T: sql.FromVal>(q: sql.Query) -> T needs { Queries } fails { Failed } {
+    try { q.scalar<T>()? } catch { e => fail failed(e, q) }
+}
+
+/// Changes rows, and says how many.
+pub fn run(q: sql.Query) -> i64 needs { Queries } fails { Failed } {
+    try { q.exec()? } catch { e => fail failed(e, q) }
+}
+
+@derive(Copy, sql.Row)
+priv struct Added { id: u64 }
+
+/// Adds a row with an `insert .. returning id`, and says which ID it got.
+pub fn add(q: sql.Query) -> u64 needs { Queries } fails { Failed } {
+    try { q.returning_one<Added>()?.id } catch { e => fail failed(e, q) }
+}
+
+/// Logs what went wrong. The query is logged with `?` in place of its values, which can be private.
+priv fn failed(e: sql.Error, q: sql.Query) -> Failed needs { std.Log } {
+    // The rest of each query is written here, so only a number from outside can stop one being built.
+    if !q.is_ok() { return .NoSuchId }
+    let (text, _) = q.build(.Sqlite) ?? ("a query that can't be built", [])
+    std.Log.error("The database failed: ${e}", [.Str("query", text)])
+    if e == .Busy || e == .Timeout { .Busy } else { .Broken }
+}
+
+/// How a simple enum is stored: under its name in the API.
+pub fn name_of<T: std.Json>(choice: T) -> str { std.text.replace(std.json.encode(choice), "\"", "") }
+
+pub fn named<T: std.Json>(v: sql.Val) -> T fails { sql.Error } {
+    let .Text(name) = v else { fail .Decode }
+    std.json.decode<T>("\"${name}\"") ?? fail .Decode
+}
+
+/// The same for text that was already read.
+pub fn choice<T: std.Json>(name: str) -> T needs { std.Log } fails { Failed } {
+    named<T>(.Text(name.clone())) ?? {
+        std.Log.error("The database has a name that isn't known", [.Str("name", name)])
+        fail .Broken
+    }
+}
+
+/// Whether a column contains `words`, ignoring case.
+pub fn contains(column: sql.Query, words: str) -> sql.Query { sql"instr(lower(${column}), lower(${words})) > 0" }

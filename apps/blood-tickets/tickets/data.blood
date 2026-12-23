@@ -1,66 +1,86 @@
 namespace blood_tickets.tickets
 
-priv fn all() -> Vec<Ticket> {
-    [
-        Ticket {
-            description: .Some("100 requests a minute per key"), assignee: .Some(blood_tickets.users.person(2)), due_on: .Some("2027-01-15"),
-            updated_at: "2026-12-03T09:00:00Z",
-            ..row(1, 1, "API", 1, "Add rate limits", .InProgress, .High, 1)
-        },
-        row(2, 1, "API", 2, "Document errors", .Todo, .Medium, 3),
-        Ticket { assignee: .Some(blood_tickets.users.person(2)), ..row(3, 2, "APP", 1, "Fix the login crash", .InReview, .Urgent, 2) },
-        Ticket { assignee: .Some(blood_tickets.users.person(1)), ..row(4, 3, "LAB", 1, "Order new sensors", .Backlog, .Low, 1) },
-        row(5, 4, "OLD", 1, "Move the blog", .Done, .Low, 1),
-    ]
+@derive(sql.Row)
+priv struct Row {
+    id: u64,
+    project_id: u64,
+    number: u32,
+    project_key: str,
+    title: str,
+    description: Option<str>,
+    status: Status,
+    priority: Priority,
+    reporter_id: u64,
+    reporter_name: str,
+    reporter_avatar: Option<str>,
+    assignee_id: Option<u64>,
+    assignee_name: Option<str>,
+    assignee_avatar: Option<str>,
+    due_on: Option<str>,
+    created_at: str,
+    updated_at: str,
 }
 
-priv fn row(id: u64, project: u64, key: str, number: u32, title: str, status: Status, priority: Priority, reporter: u64) -> Ticket {
+impl sql.FromVal for Status { fn from_val(v: sql.Val) -> Status fails { sql.Error } { blood_tickets.database.named<Status>(v)? } }
+impl sql.FromVal for Priority { fn from_val(v: sql.Val) -> Priority fails { sql.Error } { blood_tickets.database.named<Priority>(v)? } }
+
+priv fn from_row(row: Row) -> Ticket {
     Ticket {
-        id, project_id: project, number, key: "${key}-${number}", title: title.clone(), description: .None, status, priority,
-        reporter: blood_tickets.users.person(reporter), assignee: .None, due_on: .None,
-        created_at: blood_tickets.dummy.SEEDED, updated_at: blood_tickets.dummy.SEEDED,
+        id: row.id, project_id: row.project_id, number: row.number, key: "${row.project_key}-${row.number}",
+        title: row.title.clone(), description: row.description.clone(), status: row.status, priority: row.priority,
+        reporter: blood_tickets.users.Person { id: row.reporter_id, name: row.reporter_name.clone(), avatar_url: row.reporter_avatar.clone() },
+        assignee: someone(row.assignee_id, row.assignee_name, row.assignee_avatar),
+        due_on: row.due_on.clone(), created_at: row.created_at.clone(), updated_at: row.updated_at.clone(),
     }
 }
 
-priv fn find(project: u64, number: u32) -> Ticket fails { std.NotFound } {
-    all().find({ t => t.number == number && t.project_id == project }) ?? fail std.NotFound {}
+priv fn someone(id: Option<u64>, name: Option<str>, avatar_url: Option<str>) -> Option<blood_tickets.users.Person> {
+    id.map({ move id => blood_tickets.users.Person { id, name: name.clone() ?? "", avatar_url: avatar_url.clone() } })
 }
 
-/// The tickets of these projects that match, in the order asked for.
-pub fn Filter.apply(filter: Filter, projects: Vec<u64>) -> Vec<Ticket> {
-    let found = [t.clone() for t in all() if projects.contains(t.project_id) && filter.matches(t)]
-    match filter.sort {
-        .Oldest => (),
-        .Newest => found.reverse(),
-        .RecentlyUpdated => found.sort_by({ a, b => std.Ord.cmp(b.updated_at, a.updated_at) }),
-        // Tickets without a date come last.
-        .DueSoonest => found.sort_by({ a, b => std.Ord.cmp(a.due_on ?? "~", b.due_on ?? "~") }),
-        .MostUrgent => found.sort_by({ a, b => std.Ord.cmp(b.priority.rank(), a.priority.rank()) }),
-    }
-    found
+/// `where` can use `t` for the ticket and `p` for its project.
+priv fn select(where: sql.Query) -> sql.Query {
+    sql"
+        select
+            t.id, t.project_id, t.number, p.key as project_key, t.title, t.description, t.status, t.priority,
+            t.reporter_id, r.name as reporter_name, r.avatar_url as reporter_avatar,
+            t.assignee_id, a.name as assignee_name, a.avatar_url as assignee_avatar,
+            t.due_on, t.created_at, t.updated_at
+        from tickets t
+        join projects p on p.id = t.project_id
+        join users r on r.id = t.reporter_id
+        left join users a on a.id = t.assignee_id
+        where ${where}
+    "
 }
 
-priv fn Filter.matches(filter: Filter, t: Ticket) -> bool {
-    let words_fit = match filter.q {
-        .Some(q) => blood_tickets.dummy.found_in(q, t.title) || blood_tickets.dummy.found_in(q, t.description ?? ""),
-        .None => true,
-    }
-    let person_fits = match filter.assignee { .Some(id) => t.assignee is .Some(who) && who.id == id, .None => true }
-    words_fit && person_fits
-        && (filter.status.len() == 0 || filter.status.contains(t.status))
-        && (filter.priority.len() == 0 || filter.priority.contains(t.priority))
-        && (!filter.unassigned || t.assignee.is_none())
+priv fn find(project: u64, number: u32) -> Ticket needs { blood_tickets.database.Queries } fails { std.NotFound, blood_tickets.database.Failed } {
+    let row = blood_tickets.database.first<Row>(select(sql"t.project_id = ${project} and t.number = ${number}"))?
+    from_row(row ?? fail std.NotFound {})
 }
 
-priv fn Priority.rank(p: Priority) -> u64 { match p { .Low => 0, .Medium => 1, .High => 2, .Urgent => 3 } }
-
-/// Only the first ticket has been touched since it was created.
-priv fn events(ticket: Ticket) -> Vec<Event> {
-    let out: Vec<Event> = []
-    if ticket.id == 1 {
-        out.push(Event { id: 3, by: blood_tickets.users.person(2), at: "2026-12-03T09:00:00Z", change: .StatusChanged { from: .Todo, to: .InProgress } })
-        out.push(Event { id: 2, by: blood_tickets.users.person(1), at: "2026-12-02T09:00:00Z", change: .AssigneeChanged { from: .None, to: ticket.assignee.clone() } })
+/// One page of the tickets that match, out of those `where` allows.
+pub fn Filter.read(filter: Filter, where: sql.Query, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Ticket> needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    let order = match filter.sort {
+        .Oldest => sql"t.id",
+        .Newest => sql"t.id desc",
+        .RecentlyUpdated => sql"t.updated_at desc, t.id desc",
+        .DueSoonest => sql"t.due_on nulls last, t.id",
+        .MostUrgent => sql"case t.priority when 'urgent' then 0 when 'high' then 1 when 'medium' then 2 else 3 end, t.id",
     }
-    out.push(Event { id: 1, by: ticket.reporter.clone(), at: ticket.created_at.clone(), change: .Created })
-    out
+    paging.read<Row>(select(sql.and_all([where.clone(), filter.query()])), order)?.map({ row => from_row(row) })
+}
+
+priv fn Filter.query(filter: Filter) -> sql.Query {
+    let statuses = [blood_tickets.database.name_of(s) for s in filter.status]
+    let priorities = [blood_tickets.database.name_of(p) for p in filter.priority]
+    sql.and_all([
+        sql.opt(filter.q, { q =>
+            sql"(${blood_tickets.database.contains(sql"t.title", q)} or ${blood_tickets.database.contains(sql"coalesce(t.description, '')", q)})"
+        }),
+        if statuses.len() == 0 { sql"" } else { sql.in_list(sql"t.status", statuses) },
+        if priorities.len() == 0 { sql"" } else { sql.in_list(sql"t.priority", priorities) },
+        sql.opt(filter.assignee, { id => sql"t.assignee_id = ${id}" }),
+        if filter.unassigned { sql"t.assignee_id is null" } else { sql"" },
+    ])
 }

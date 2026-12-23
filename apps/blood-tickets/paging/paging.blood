@@ -29,14 +29,18 @@ pub struct Page<T> {
     total: u64,
 }
 
-/// The part of `all` that was asked for.
-pub fn Paging.of<T: std.Clone>(paging: Paging, all: Vec<T>) -> Page<T> {
-    let (page, per_page) = (paging.page.value, paging.per_page.value)
-    let total = all.len()
-    let items: Vec<T> = []
-    if page - 1 <= total / per_page {
-        let start = (page - 1) * per_page
-        for i in start..std.num.min(start + per_page, total) { items.push(all[i].clone()) }
-    }
+/// Reads the part of `rows` that was asked for. `rows` is a `select` without an order, and `order`
+/// is what comes after `order by`.
+pub fn Paging.read<R: sql.Row>(paging: Paging, rows: sql.Query, order: sql.Query) -> Page<R> needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    let page: u64 = paging.page.value
+    let per_page: u64 = paging.per_page.value
+    let total = blood_tickets.database.value<u64>(sql"select count(*) from (${rows})")?
+    let items: Vec<R> = if page - 1 <= total / per_page {
+        blood_tickets.database.all<R>(sql"${rows} order by ${order} limit ${per_page} offset ${(page - 1) * per_page}")?
+    } else { [] }
     Page { items, page, per_page, total }
+}
+
+pub fn Page.map<R, T>(page: Page<R>, change: |R| -> T from { change }) -> Page<T> {
+    Page { items: [change(r) for r in page.items], page: page.page, per_page: page.per_page, total: page.total }
 }

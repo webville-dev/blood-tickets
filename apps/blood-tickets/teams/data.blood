@@ -1,21 +1,30 @@
 namespace blood_tickets.teams
 
-priv fn all() -> Vec<Team> {
-    [
-        Team { id: 1, org_id: 1, name: "Platform", created_at: blood_tickets.dummy.SEEDED },
-        Team { id: 2, org_id: 1, name: "Mobile", created_at: blood_tickets.dummy.SEEDED },
-        Team { id: 3, org_id: 2, name: "Research", created_at: blood_tickets.dummy.SEEDED },
-    ]
+priv fn select(where: sql.Query) -> sql.Query { sql"select id, org_id, name, created_at from teams where ${where}" }
+
+pub fn find(org: u64, id: u64) -> Team needs { blood_tickets.database.Queries } fails { std.NotFound, blood_tickets.database.Failed } {
+    blood_tickets.database.first<Team>(select(sql"id = ${id} and org_id = ${org}"))? ?? fail std.NotFound {}
 }
 
-pub fn find(org: u64, id: u64) -> Team fails { std.NotFound } {
-    all().find({ t => t.id == id && t.org_id == org }) ?? fail std.NotFound {}
+pub fn exists(org: u64, id: u64) -> bool needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.value<bool>(sql"select exists (${select(sql"id = ${id} and org_id = ${org}")})")?
 }
 
-pub fn exists(org: u64, id: u64) -> bool { all().any({ t => t.id == id && t.org_id == org }) }
+@derive(sql.Row)
+priv struct MemberRow { team_id: u64, user_id: u64, name: str, avatar_url: Option<str>, added_at: str }
 
-priv fn all_members() -> Vec<Member> { [on(1, 1), on(1, 2), on(2, 2), on(3, 1)] }
+priv fn member_from(row: MemberRow) -> Member {
+    Member {
+        team_id: row.team_id,
+        user: blood_tickets.users.Person { id: row.user_id, name: row.name.clone(), avatar_url: row.avatar_url.clone() },
+        added_at: row.added_at.clone(),
+    }
+}
 
-priv fn on(team: u64, user: u64) -> Member {
-    Member { team_id: team, user: blood_tickets.users.person(user), added_at: blood_tickets.dummy.SEEDED }
+priv fn select_members(where: sql.Query) -> sql.Query {
+    sql"
+        select m.team_id, m.user_id, u.name, u.avatar_url, m.added_at
+        from team_members m join users u on u.id = m.user_id
+        where ${where}
+    "
 }

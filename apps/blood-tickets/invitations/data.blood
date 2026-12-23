@@ -1,22 +1,76 @@
 namespace blood_tickets.invitations
 
-priv const IN_A_WEEK: str = "2026-12-30T09:00:00Z"
-
-priv fn all() -> Vec<Invitation> {
-    [
-        Invitation {
-            id: 1, org_id: 1, invited_by: blood_tickets.users.person(1), email: "kofi@example.com", role: .Member,
-            expires_at: "2026-12-28T09:00:00Z", created_at: blood_tickets.dummy.SEEDED,
-        },
-    ]
+@derive(sql.Row)
+priv struct Row {
+    id: u64,
+    org_id: u64,
+    org_name: str,
+    inviter_id: u64,
+    inviter_name: str,
+    inviter_avatar: Option<str>,
+    email: str,
+    role: Role,
+    expires_at: str,
+    created_at: str,
 }
 
-priv fn find(org: u64, id: u64) -> Invitation fails { std.NotFound } {
-    all().find({ i => i.id == id && i.org_id == org }) ?? fail std.NotFound {}
+impl sql.FromVal for Role { fn from_val(v: sql.Val) -> Role fails { sql.Error } { blood_tickets.database.named<Role>(v)? } }
+
+priv fn inviter_of(row: Row) -> blood_tickets.users.Person {
+    blood_tickets.users.Person { id: row.inviter_id, name: row.inviter_name.clone(), avatar_url: row.inviter_avatar.clone() }
+}
+
+priv fn from_row(row: Row) -> Invitation {
+    Invitation {
+        id: row.id, org_id: row.org_id, invited_by: inviter_of(row), email: row.email.clone(), role: row.role,
+        expires_at: row.expires_at.clone(), created_at: row.created_at.clone(),
+    }
+}
+
+priv fn select(where: sql.Query) -> sql.Query {
+    sql"
+        select
+            i.id, i.org_id, o.name as org_name, i.invited_by as inviter_id, u.name as inviter_name, u.avatar_url as inviter_avatar,
+            i.email, i.role, i.expires_at, i.created_at
+        from invitations i join orgs o on o.id = i.org_id join users u on u.id = i.invited_by
+        where ${where}
+    "
+}
+
+priv fn find(org: u64, id: u64) -> Row needs { blood_tickets.database.Queries } fails { std.NotFound, blood_tickets.database.Failed } {
+    blood_tickets.database.first<Row>(select(sql"i.id = ${id} and i.org_id = ${org}"))? ?? fail std.NotFound {}
 }
 
 /// The invitation a token opens.
-priv fn opened(token: str) -> Invitation fails { Expired } {
-    if token != blood_tickets.dummy.INVITATION_TOKEN { fail Expired {} }
-    all()[0].clone()
+priv fn opened(token: str) -> Row needs { blood_tickets.database.Queries, std.sys.Clock } fails { Expired, blood_tickets.database.Failed } {
+    let hash = blood_tickets.secrets.fingerprint(token)
+    blood_tickets.database.first<Row>(select(sql"i.token_hash = ${hash} and i.expires_at > ${blood_tickets.clock.now()}"))? ?? fail Expired {}
+}
+
+/// Whether a token opens an invitation that was sent to this address.
+pub fn is_for(token: str, email: str) -> bool needs { blood_tickets.database.Queries, std.sys.Clock } fails { Expired, blood_tickets.database.Failed } {
+    std.text.lower(opened(token)?.email) == std.text.lower(email)
+}
+
+/// Puts someone in the org they were invited to, and uses the invitation up.
+pub fn use_up(token: str, user: u64) -> u64 needs { blood_tickets.database.Queries, std.sys.Clock } fails { Expired, blood_tickets.database.Failed } {
+    let found = opened(token)?
+    let role = match found.role { .Admin => blood_tickets.access.Role.Admin, .Member => blood_tickets.access.Role.Member }
+    blood_tickets.members.add(found.org_id, user, role)?
+    let _ = blood_tickets.database.run(sql"delete from invitations where id = ${found.id}")?
+    found.org_id
+}
+
+/// Emails an invitation with a new token, which works for a week.
+priv fn send(id: u64) needs {
+    blood_tickets.database.Queries, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail,
+} fails { blood_tickets.database.Failed } {
+    let token = blood_tickets.secrets.token()?
+    let _ = blood_tickets.database.run(sql"
+        update invitations
+        set token_hash = ${blood_tickets.secrets.fingerprint(token)}, expires_at = ${blood_tickets.clock.after(7 * blood_tickets.clock.DAY)}
+        where id = ${id}
+    ")?
+    let sent = blood_tickets.database.one<Row>(select(sql"i.id = ${id}"))?
+    blood_tickets.mail.Mail.send(sent.email, "Join ${sent.org_name}", "${sent.inviter_name} invited you. Your token is ${token}")
 }

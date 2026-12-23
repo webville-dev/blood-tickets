@@ -1,0 +1,102 @@
+namespace blood_tickets.tickets
+
+/// What is different about a ticket, in the order it is shown.
+priv fn changes_to(old: Ticket, new: Ticket) -> Vec<Change> {
+    let out: Vec<Change> = []
+    if new.title != old.title { out.push(.TitleChanged { from: old.title.clone(), to: new.title.clone() }) }
+    if new.description != old.description { out.push(.DescriptionChanged) }
+    if new.status != old.status { out.push(.StatusChanged { from: old.status, to: new.status }) }
+    if new.priority != old.priority { out.push(.PriorityChanged { from: old.priority, to: new.priority }) }
+    if new.assignee != old.assignee { out.push(.AssigneeChanged { from: old.assignee.clone(), to: new.assignee.clone() }) }
+    if new.due_on != old.due_on { out.push(.DueOnChanged { from: old.due_on.clone(), to: new.due_on.clone() }) }
+    out
+}
+
+/// Adds to a ticket's history that you changed it.
+priv fn record(ticket: u64, change: Change) needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
+    let kind = "created"
+    let (old_text, new_text): (Option<str>, Option<str>) = (.None, .None)
+    let (old_user, new_user): (Option<u64>, Option<u64>) = (.None, .None)
+    match change {
+        .Created => (),
+        .TitleChanged { from, to } => { kind = "title_changed"; old_text = .Some(from.clone()); new_text = .Some(to.clone()) },
+        .DescriptionChanged => { kind = "description_changed" },
+        .StatusChanged { from, to } => {
+            kind = "status_changed"
+            old_text = .Some(blood_tickets.database.name_of(from))
+            new_text = .Some(blood_tickets.database.name_of(to))
+        },
+        .PriorityChanged { from, to } => {
+            kind = "priority_changed"
+            old_text = .Some(blood_tickets.database.name_of(from))
+            new_text = .Some(blood_tickets.database.name_of(to))
+        },
+        .AssigneeChanged { from, to } => {
+            kind = "assignee_changed"
+            old_user = from.clone().map({ move who => who.id })
+            new_user = to.clone().map({ move who => who.id })
+        },
+        .DueOnChanged { from, to } => { kind = "due_on_changed"; old_text = from.clone(); new_text = to.clone() },
+    }
+    let _ = blood_tickets.database.run(sql"
+        insert into ticket_events (ticket_id, user_id, at, kind, old_text, new_text, old_user_id, new_user_id)
+        values (${ticket}, ${blood_tickets.users.current_id()}, ${blood_tickets.clock.now()}, ${kind}, ${old_text}, ${new_text}, ${old_user}, ${new_user})
+    ")?
+}
+
+@derive(sql.Row)
+priv struct EventRow {
+    id: u64,
+    user_id: u64,
+    user_name: str,
+    user_avatar: Option<str>,
+    at: str,
+    kind: str,
+    old_text: Option<str>,
+    new_text: Option<str>,
+    old_user_id: Option<u64>,
+    old_user_name: Option<str>,
+    old_user_avatar: Option<str>,
+    new_user_id: Option<u64>,
+    new_user_name: Option<str>,
+    new_user_avatar: Option<str>,
+}
+
+priv fn select_events(ticket: u64) -> sql.Query {
+    sql"
+        select
+            e.id, e.at, e.kind, e.old_text, e.new_text,
+            e.user_id, u.name as user_name, u.avatar_url as user_avatar,
+            e.old_user_id, o.name as old_user_name, o.avatar_url as old_user_avatar,
+            e.new_user_id, n.name as new_user_name, n.avatar_url as new_user_avatar
+        from ticket_events e
+        join users u on u.id = e.user_id
+        left join users o on o.id = e.old_user_id
+        left join users n on n.id = e.new_user_id
+        where e.ticket_id = ${ticket}
+    "
+}
+
+priv fn event_from(row: EventRow) -> Event needs { std.Log } fails { blood_tickets.database.Failed } {
+    let (old, new) = (row.old_text.clone() ?? "", row.new_text.clone() ?? "")
+    let change: Change = match row.kind {
+        "created" => .Created,
+        "title_changed" => .TitleChanged { from: old, to: new },
+        "description_changed" => .DescriptionChanged,
+        "status_changed" => .StatusChanged { from: blood_tickets.database.choice<Status>(old)?, to: blood_tickets.database.choice<Status>(new)? },
+        "priority_changed" => .PriorityChanged { from: blood_tickets.database.choice<Priority>(old)?, to: blood_tickets.database.choice<Priority>(new)? },
+        "assignee_changed" => .AssigneeChanged {
+            from: someone(row.old_user_id, row.old_user_name, row.old_user_avatar),
+            to: someone(row.new_user_id, row.new_user_name, row.new_user_avatar),
+        },
+        "due_on_changed" => .DueOnChanged { from: row.old_text.clone(), to: row.new_text.clone() },
+        _ => {
+            std.Log.error("The database has a kind of event that isn't known", [.Str("kind", row.kind)])
+            fail .Broken
+        },
+    }
+    Event {
+        id: row.id, at: row.at.clone(), change,
+        by: blood_tickets.users.Person { id: row.user_id, name: row.user_name.clone(), avatar_url: row.user_avatar.clone() },
+    }
+}

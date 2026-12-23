@@ -1,19 +1,34 @@
 namespace blood_tickets.comments
 
-priv fn all() -> Vec<Comment> {
-    [
-        row(1, 1, 1, "Per key or per org?"), row(2, 1, 2, "Per key for now."), row(3, 3, 3, "Happens on Android 16."),
-        row(4, 4, 3, "Which ones?"),
-    ]
+@derive(sql.Row)
+priv struct Row {
+    id: u64,
+    ticket_id: u64,
+    author_id: u64,
+    name: str,
+    avatar_url: Option<str>,
+    body: str,
+    created_at: str,
+    edited_at: Option<str>,
 }
 
-priv fn row(id: u64, ticket: u64, author: u64, body: str) -> Comment {
+priv fn from_row(row: Row) -> Comment {
     Comment {
-        id, ticket_id: ticket, author: blood_tickets.users.person(author), body: body.clone(),
-        created_at: blood_tickets.dummy.SEEDED, edited_at: .None,
+        id: row.id, ticket_id: row.ticket_id,
+        author: blood_tickets.users.Person { id: row.author_id, name: row.name.clone(), avatar_url: row.avatar_url.clone() },
+        body: row.body.clone(), created_at: row.created_at.clone(), edited_at: row.edited_at.clone(),
     }
 }
 
-priv fn find(ticket: u64, id: u64) -> Comment fails { std.NotFound } {
-    all().find({ c => c.id == id && c.ticket_id == ticket }) ?? fail std.NotFound {}
+priv fn select(where: sql.Query) -> sql.Query {
+    sql"
+        select c.id, c.ticket_id, c.author_id, u.name, u.avatar_url, c.body, c.created_at, c.edited_at
+        from comments c join users u on u.id = c.author_id
+        where ${where}
+    "
+}
+
+priv fn find(ticket: u64, id: u64) -> Comment needs { blood_tickets.database.Queries } fails { std.NotFound, blood_tickets.database.Failed } {
+    let row = blood_tickets.database.first<Row>(select(sql"c.id = ${id} and c.ticket_id = ${ticket}"))?
+    from_row(row ?? fail std.NotFound {})
 }

@@ -1,14 +1,28 @@
 namespace blood_tickets
 
-pub fn main() -> u8 fails { http.RouteConflict } {
+/// Runs the server, or with `seed` fills an empty database with made-up data.
+pub fn main() -> u8 fails { http.RouteConflict, sql.Error } {
     provide { std.sys.Host } {
         // People read a terminal; anything else that collects the log reads JSON.
-        let format: log.Stderr.Format = if std.sys.Stdio.is_tty(2) { .Pretty } else { .Json }
+        let terminal = std.sys.Stdio.is_tty(2)
+        let format: log.Stderr.Format = if terminal { .Pretty } else { .Json }
         provide { std.Log.Null, log.Stderr(log.Stderr.Config { format }) } {
             try {
                 let settings = blood_tickets.server.Settings.load()?
-                provide { Live, Api.App, blood_tickets.server.Logged } { serve(settings)? }
-                0
+                let args = std.os.args()
+                provide { sql.sqlite.Open(settings.database_path, blood_tickets.database.OPTIONS), blood_tickets.mail.InLog(terminal) } {
+                    let added = sql.migrate(blood_tickets.database.migrations())?
+                    if added > 0 { std.Log.info("Ran ${added} migrations on ${settings.database_path}") }
+                    if args.len() == 0 {
+                        provide { blood_tickets.server.Whole, blood_tickets.server.Logged } { serve(settings)? }
+                        0
+                    } else if args.len() == 1 && args[0] == "seed" {
+                        seed(settings.database_path)?
+                    } else {
+                        std.Log.error("Run it with nothing to start the server, or with `seed`")
+                        1
+                    }
+                }
             } catch {
                 config.Error { issues } => {
                     for i in issues { std.Log.error("${i}") }
@@ -18,10 +32,36 @@ pub fn main() -> u8 fails { http.RouteConflict } {
                     std.Log.error("The server can't run: ${kind}")
                     1
                 },
+                sql.Error.MigrationMismatch { version } => {
+                    std.Log.error("Migration ${version} was changed after it ran on this database. Undo that, and add a new migration instead")
+                    1
+                },
+                sql.Error.Connection | sql.Error.Busy | sql.Error.Internal => {
+                    std.Log.error("The database can't be opened. Check that DATABASE_PATH is a SQLite file, or can be made, and that nothing else is using it")
+                    1
+                },
+                // The reason is in the log already.
+                blood_tickets.database.Failed.Busy | blood_tickets.database.Failed.Broken | blood_tickets.database.Failed.NoSuchId => 1,
                 _ => ?,
             }
         }
     }
+}
+
+/// Only into an empty database, so it can't touch real data.
+priv fn seed(path: str) -> u8 needs { blood_tickets.database.Queries, std.sys.Clock } fails { sql.Error, blood_tickets.database.Failed } {
+    if blood_tickets.database.value<bool>(sql"select exists (select 1 from users)")? {
+        std.Log.error("${path} already has data. Delete the file to start over")
+        return 1
+    }
+    fill()?
+    std.Log.info("Added made-up data to ${path}. Log in as tariro@example.com with \"${blood_tickets.database.PASSWORD}\"")
+    0
+}
+
+/// All of it or none.
+priv fn fill() needs { blood_tickets.database.Queries, std.sys.Clock } fails { sql.Error, blood_tickets.database.Failed } {
+    sql.tx_write({ mut tx => provide { sql.InTx(tx.id()) } { blood_tickets.database.seed()? } })?
 }
 
 /// Until it is told to stop with Ctrl+C or `SIGTERM`. It then takes no new requests, and gives the

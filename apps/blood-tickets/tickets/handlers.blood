@@ -1,35 +1,37 @@
 namespace blood_tickets.tickets
 
-pub layer Live: Api needs { blood_tickets.projects.Current, blood_tickets.orgs.Current } {
-    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Ticket> {
-        paging.of(filter.apply([blood_tickets.projects.Current.get().id]))
+pub layer Live: Api needs {
+    blood_tickets.database.Queries, std.sys.Clock, blood_tickets.projects.Current, blood_tickets.orgs.Current,
+} {
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Ticket> fails { blood_tickets.database.Failed } {
+        filter.read(sql"t.project_id = ${blood_tickets.projects.Current.get().id}", paging)?
     }
 
-    fn create(move input: validate.Input<New>) -> Ticket fails { blood_tickets.projects.Archived, http.Answered } {
+    fn create(move input: validate.Input<New>) -> Ticket fails { blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed } {
         let new = input.valid()?
         let project = blood_tickets.projects.Current.open()?
-        Ticket {
-            id: blood_tickets.dummy.NEW_ID,
-            project_id: project.id,
-            number: 100,
-            key: "${project.key}-100",
-            title: new.title.clone(),
-            description: new.description.clone(),
-            status: new.status,
-            priority: new.priority,
-            reporter: blood_tickets.users.current().as_person(),
-            assignee: match new.assignee_id { .Some(user) => .Some(assignable(user)?), .None => .None },
-            due_on: new.due_on.clone(),
-            created_at: blood_tickets.dummy.NOW,
-            updated_at: blood_tickets.dummy.NOW,
-        }
+        let number = blood_tickets.projects.next_ticket(project.id)?
+        if new.assignee_id is .Some(user) { let _ = assignable(user)? }
+        let now = blood_tickets.clock.now()
+        let id = blood_tickets.database.add(sql"
+            insert into tickets (
+                project_id, number, title, description, status, priority, reporter_id, assignee_id, due_on, created_at, updated_at
+            ) values (
+                ${project.id}, ${number}, ${new.title}, ${new.description},
+                ${blood_tickets.database.name_of(new.status)}, ${blood_tickets.database.name_of(new.priority)},
+                ${blood_tickets.users.current_id()}, ${new.assignee_id}, ${new.due_on}, ${now}, ${now}
+            ) returning id
+        ")?
+        record(id, .Created)?
+        find(project.id, number) ?? fail .Broken
     }
 
-    fn get(number: u32) -> Ticket fails { std.NotFound } { find(blood_tickets.projects.Current.get().id, number)? }
+    fn get(number: u32) -> Ticket fails { std.NotFound, blood_tickets.database.Failed } { find(blood_tickets.projects.Current.get().id, number)? }
 
-    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, blood_tickets.projects.Archived, http.Answered } {
+    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed } {
         let changes = input.valid()?
         let found = find(blood_tickets.projects.Current.open()?.id, number)?
+        let before = found.clone()
         if changes.title is .Set { value } { found.title = value.clone() }
         changes.description.clone().apply(mut found.description)
         if changes.status is .Set { value } { found.status = value }
@@ -40,27 +42,42 @@ pub layer Live: Api needs { blood_tickets.projects.Current, blood_tickets.orgs.C
             .Unchanged => (),
         }
         changes.due_on.clone().apply(mut found.due_on)
-        found.updated_at = blood_tickets.dummy.NOW
+        let made = changes_to(before, found)
+        if made.len() == 0 { return found }
+        found.updated_at = blood_tickets.clock.now()
+        let _ = blood_tickets.database.run(sql"
+            update tickets set
+                title = ${found.title}, description = ${found.description},
+                status = ${blood_tickets.database.name_of(found.status)}, priority = ${blood_tickets.database.name_of(found.priority)},
+                assignee_id = ${found.assignee.clone().map({ move who => who.id })}, due_on = ${found.due_on}, updated_at = ${found.updated_at}
+            where id = ${found.id}
+        ")?
+        for change in made { record(found.id, change)? }
         found
     }
 
-    fn delete(number: u32) -> () fails { std.NotFound, blood_tickets.projects.Archived } {
-        let _ = find(blood_tickets.projects.Current.open()?.id, number)?
+    fn delete(number: u32) -> () fails { std.NotFound, blood_tickets.projects.Archived, blood_tickets.database.Failed } {
+        let found = find(blood_tickets.projects.Current.open()?.id, number)?
+        let _ = blood_tickets.database.run(sql"delete from tickets where id = ${found.id}")?
     }
 
-    fn history(number: u32, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Event> fails { std.NotFound } {
+    fn history(number: u32, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Event> fails { std.NotFound, blood_tickets.database.Failed } {
         let ticket = find(blood_tickets.projects.Current.get().id, number)?
-        paging.of(events(ticket))
+        let rows = paging.read<EventRow>(select_events(ticket.id), sql"e.id desc")?
+        blood_tickets.paging.Page { items: [event_from(row)? for row in rows.items], page: rows.page, per_page: rows.per_page, total: rows.total }
     }
 
     fn comments(number: u32, mut r: http.At<blood_tickets.comments.Api.Routes>) -> http.Response {
-        let ticket = find(blood_tickets.projects.Current.get().id, number) ?? return http.Response.status_problem(404)
+        let ticket = try { find(blood_tickets.projects.Current.get().id, number)? } catch {
+            std.NotFound { .. } => return http.Response.status_problem(404),
+            e => return http.Response.status_problem(http.status_of(e)),
+        }
         provide { Scope(ticket.id), blood_tickets.comments.Live } { blood_tickets.comments.Api.handle(mut r) }
     }
 }
 
 /// Someone a ticket can be given to: anyone in the org.
-priv fn assignable(user: u64) -> blood_tickets.users.Person needs { blood_tickets.orgs.Current } fails { http.Answered } {
-    if !blood_tickets.members.exists(blood_tickets.orgs.Current.id(), user) { fail validate.reject("assigneeId", "isn't in this org") }
-    blood_tickets.users.person(user)
+priv fn assignable(user: u64) -> blood_tickets.users.Person needs { blood_tickets.database.Queries, blood_tickets.orgs.Current } fails { http.Answered, blood_tickets.database.Failed } {
+    if !blood_tickets.members.exists(blood_tickets.orgs.Current.id(), user)? { fail validate.reject("assigneeId", "isn't in this org") }
+    blood_tickets.users.person(user)?
 }

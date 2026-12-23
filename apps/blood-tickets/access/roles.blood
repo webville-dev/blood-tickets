@@ -6,6 +6,8 @@ namespace blood_tickets.access
 @std.Json(rename_all: "SCREAMING_SNAKE_CASE")
 pub enum Role { Owner, Admin, Member }
 
+impl sql.FromVal for Role { fn from_val(v: sql.Val) -> Role fails { sql.Error } { blood_tickets.database.named<Role>(v)? } }
+
 pub fn Role.permissions(role: Role) -> Vec<Permission> {
     match role {
         .Owner => Permission.all(),

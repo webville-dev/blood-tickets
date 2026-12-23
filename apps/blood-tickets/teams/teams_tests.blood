@@ -1,8 +1,21 @@
 namespace blood_tickets.teams
 
 test "only org members can join its teams" {
-    provide { blood_tickets.Live, blood_tickets.Api.App } {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
         assert http.call(.Put, "/api/orgs/1/teams/1/members/3").status == 200
         assert http.call(.Put, "/api/orgs/2/teams/3/members/3").status == 404
+    }
+}
+
+test "someone who leaves an org leaves its teams, and a deleted org takes everything with it" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
+        assert http.call(.Delete, "/api/orgs/1/members/2").status < 300
+        assert blood_tickets.database.value<u64>(sql"select count(*) from team_members where user_id = 2")? == 0
+        assert http.call(.Delete, "/api/orgs/1").status < 300
+        assert blood_tickets.database.value<str>(sql"
+            select (select count(*) from teams) || ' ' || (select count(*) from projects) || ' ' || (select count(*) from tickets) || ' ' || (select count(*) from comments)
+        ")? == "1 1 1 1"
     }
 }

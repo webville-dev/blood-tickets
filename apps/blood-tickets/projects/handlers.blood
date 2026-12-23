@@ -1,64 +1,72 @@
 namespace blood_tickets.projects
 
-pub layer Live: Api needs { blood_tickets.orgs.Current } {
-    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Project> {
-        let org = blood_tickets.orgs.Current.id()
-        paging.of([
-            p.clone() for p in all()
-            if p.org_id == org && p.archived_at.is_some() == filter.archived && (filter.team.is_none() || filter.team == .Some(p.team_id))
+pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Clock, blood_tickets.orgs.Current } {
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Project> fails { blood_tickets.database.Failed } {
+        let where = sql.and_all([
+            sql"org_id = ${blood_tickets.orgs.Current.id()}",
+            if filter.archived { sql"archived_at is not null" } else { sql"archived_at is null" },
+            sql.opt(filter.team, { team => sql"team_id = ${team}" }),
         ])
+        paging.read<Project>(select(where), sql"id")?
     }
 
-    fn create(move input: validate.Input<New>) -> Project fails { http.Answered } {
+    fn create(move input: validate.Input<New>) -> Project fails { http.Answered, blood_tickets.database.Failed } {
         let new = input.valid()?
         let org = blood_tickets.orgs.Current.id()
-        if !blood_tickets.teams.exists(org, new.team_id) { fail validate.reject("teamId", "isn't a team in this org") }
-        if all().any({ p => p.org_id == org && p.key == new.key }) { fail validate.reject("key", "is already taken") }
-        Project {
-            id: blood_tickets.dummy.NEW_ID,
-            org_id: org,
-            team_id: new.team_id,
-            key: new.key.clone(),
-            name: new.name.clone(),
-            description: new.description.clone(),
-            archived_at: .None,
-            created_at: blood_tickets.dummy.NOW,
-        }
+        if !blood_tickets.teams.exists(org, new.team_id)? { fail validate.reject("teamId", "isn't a team in this org") }
+        if blood_tickets.database.value<bool>(sql"select exists (${select(sql"org_id = ${org} and key = ${new.key}")})")? { fail validate.reject("key", "is already taken") }
+        let id = blood_tickets.database.add(sql"
+            insert into projects (org_id, team_id, key, name, description, created_at)
+            values (${org}, ${new.team_id}, ${new.key}, ${new.name}, ${new.description}, ${blood_tickets.clock.now()})
+            returning id
+        ")?
+        find(org, id) ?? fail .Broken
     }
 
-    fn get(project: u64) -> Project fails { std.NotFound } { find(blood_tickets.orgs.Current.id(), project)? }
+    fn get(project: u64) -> Project fails { std.NotFound, blood_tickets.database.Failed } { find(blood_tickets.orgs.Current.id(), project)? }
 
-    fn update(project: u64, move input: validate.Input<Update>) -> Project fails { std.NotFound, http.Answered } {
+    fn update(project: u64, move input: validate.Input<Update>) -> Project fails { std.NotFound, http.Answered, blood_tickets.database.Failed } {
         let changes = input.valid()?
         let org = blood_tickets.orgs.Current.id()
         let found = find(org, project)?
         if changes.team_id is .Set { value } {
-            if !blood_tickets.teams.exists(org, value) { fail validate.reject("teamId", "isn't a team in this org") }
+            if !blood_tickets.teams.exists(org, value)? { fail validate.reject("teamId", "isn't a team in this org") }
             found.team_id = value
         }
         if changes.name is .Set { value } { found.name = value.clone() }
         changes.description.clone().apply(mut found.description)
+        let _ = blood_tickets.database.run(sql"
+            update projects set team_id = ${found.team_id}, name = ${found.name}, description = ${found.description} where id = ${project}
+        ")?
         found
     }
 
-    fn archive(project: u64) -> Project fails { std.NotFound } {
+    fn archive(project: u64) -> Project fails { std.NotFound, blood_tickets.database.Failed } {
         let found = find(blood_tickets.orgs.Current.id(), project)?
-        if found.archived_at.is_none() { found.archived_at = .Some(blood_tickets.dummy.NOW) }
+        if found.archived_at.is_none() {
+            found.archived_at = .Some(blood_tickets.clock.now())
+            let _ = blood_tickets.database.run(sql"update projects set archived_at = ${found.archived_at} where id = ${project}")?
+        }
         found
     }
 
-    fn unarchive(project: u64) -> Project fails { std.NotFound } {
+    fn unarchive(project: u64) -> Project fails { std.NotFound, blood_tickets.database.Failed } {
         let found = find(blood_tickets.orgs.Current.id(), project)?
         found.archived_at = .None
+        let _ = blood_tickets.database.run(sql"update projects set archived_at = null where id = ${project}")?
         found
     }
 
-    fn delete(project: u64) -> () fails { std.NotFound } {
+    fn delete(project: u64) -> () fails { std.NotFound, blood_tickets.database.Failed } {
         let _ = find(blood_tickets.orgs.Current.id(), project)?
+        let _ = blood_tickets.database.run(sql"delete from projects where id = ${project}")?
     }
 
     fn tickets(project: u64, mut r: http.At<blood_tickets.tickets.Api.Routes>) -> http.Response {
-        let found = find(blood_tickets.orgs.Current.id(), project) ?? return http.Response.status_problem(404)
+        let found = try { find(blood_tickets.orgs.Current.id(), project)? } catch {
+            std.NotFound { .. } => return http.Response.status_problem(404),
+            e => return http.Response.status_problem(http.status_of(e)),
+        }
         provide { Scope(found), blood_tickets.tickets.Live } { blood_tickets.tickets.Api.handle(mut r) }
     }
 }

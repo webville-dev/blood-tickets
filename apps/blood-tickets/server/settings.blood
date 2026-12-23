@@ -6,11 +6,13 @@ namespace blood_tickets.server
 pub struct Settings {
     @config.Config(key: "HOST") pub host: Host = LOCAL,
     @config.Config(key: "PORT") pub port: u16 = 8080,
+    @config.Config(key: "DATABASE_PATH") pub database_path: str = DATABASE,
 }
 
 @derive(Copy)
 pub struct Host { pub ip: std.sys.Ipv4Addr }
 
+priv const DATABASE: str = "tickets.db"
 priv const LOCAL: Host = Host { ip: std.sys.Ipv4Addr.LOCALHOST }
 
 impl config.Value for Host {
@@ -27,5 +29,5 @@ impl config.Value for Host {
 /// From the environment, then a `.env` file, then the defaults above. Every wrong value is reported
 /// at once.
 pub fn Settings.load() -> Settings needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
-    config.Loader.new().with_dotenv_file(".env", true).with_env_keys(["HOST", "PORT"]).decode<Settings>()?
+    config.Loader.new().with_dotenv_file(".env", true).with_env_keys(["HOST", "PORT", "DATABASE_PATH"]).decode<Settings>()?
 }

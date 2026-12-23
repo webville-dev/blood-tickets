@@ -1,44 +1,63 @@
 namespace blood_tickets.auth
 
-pub layer Live: Api {
-    fn sign_up(move input: validate.Input<SignUp>) -> Session fails { http.Answered } {
-        let account = input.valid()?
-        if blood_tickets.users.has_email(account.email) { fail validate.reject("email", "already has an account") }
-        if account.invitation_token is .Some(token) {
-            if token != blood_tickets.dummy.INVITATION_TOKEN { fail validate.reject("invitationToken", "isn't a working invitation") }
+pub layer Live: Api needs { blood_tickets.Services } {
+    fn sign_up(move input: validate.Input<SignUp>) -> Session fails { http.Answered, blood_tickets.database.Failed } {
+        let new = input.valid()?
+        if blood_tickets.users.with_email(new.email)?.is_some() { fail validate.reject("email", "already has an account") }
+        let invited = new.invitation_token.is_some()
+        let hash = blood_tickets.secrets.hash(new.password)?
+        // The token came by email, so having it proves the address is theirs.
+        let user = blood_tickets.database.add(sql"
+            insert into users (email, email_verified, name, password_hash, created_at)
+            values (${new.email}, ${invited}, ${new.name}, ${hash}, ${blood_tickets.clock.now()})
+            returning id
+        ")?
+        if new.invitation_token is .Some(token) {
+            try {
+                if !blood_tickets.invitations.is_for(token, new.email)? { fail validate.reject("email", "isn't the address that was invited") }
+                let _ = blood_tickets.invitations.use_up(token, user)?
+            } catch {
+                blood_tickets.invitations.Expired { .. } => fail validate.reject("invitationToken", "isn't a working invitation"),
+                _ => ?,
+            }
+        } else {
+            let name = new.org_name.clone() ?? new.name.clone()
+            let _ = blood_tickets.orgs.add(name, blood_tickets.orgs.free_slug(name)?, user)?
+            send_link(user, .VerifyEmail)?
         }
-        session(blood_tickets.users.User {
-            id: blood_tickets.dummy.NEW_ID, email: account.email.clone(), email_verified: false, name: account.name.clone(),
-            avatar_url: .None, created_at: blood_tickets.dummy.NOW,
-        })
+        start_session(user)?
     }
 
-    fn login(move input: validate.Input<Login>) -> Session fails { WrongLogin, http.Answered } {
+    fn login(move input: validate.Input<Login>) -> Session fails { WrongLogin, http.Answered, blood_tickets.database.Failed } {
         let given = input.valid()?
-        let user = blood_tickets.users.current()
-        if given.email != user.email || given.password != blood_tickets.dummy.PASSWORD { fail WrongLogin {} }
-        session(user)
+        let user = blood_tickets.users.with_email(given.email)? ?? fail WrongLogin {}
+        if !blood_tickets.users.has_password(user, given.password)? { fail WrongLogin {} }
+        start_session(user)?
     }
 
-    fn logout() -> () { () }
+    /// Ends nothing yet: which session a request belongs to isn't read until logins are required.
+    fn logout() -> () fails { blood_tickets.database.Failed } { () }
 
-    fn forgot_password(move input: validate.Input<ForgotPassword>) -> () fails { http.Answered } {
-        let _ = input.valid()?
+    fn forgot_password(move input: validate.Input<ForgotPassword>) -> () fails { http.Answered, blood_tickets.database.Failed } {
+        if blood_tickets.users.with_email(input.valid()?.email)? is .Some(user) { send_link(user, .ResetPassword)? }
     }
 
-    fn reset_password(move input: validate.Input<ResetPassword>) -> () fails { LinkExpired, http.Answered } {
-        if input.valid()?.token != blood_tickets.dummy.EMAIL_TOKEN { fail LinkExpired {} }
+    fn reset_password(move input: validate.Input<ResetPassword>) -> () fails { LinkExpired, http.Answered, blood_tickets.database.Failed } {
+        let given = input.valid()?
+        let user = use_link(given.token, .ResetPassword)?
+        blood_tickets.users.set_password(user, given.password)?
+        // Whoever knew the old password is logged out.
+        let _ = blood_tickets.database.run(sql"delete from sessions where user_id = ${user}")?
     }
 
-    fn verify_email(move input: validate.Input<VerifyEmail>) -> () fails { LinkExpired, http.Answered } {
-        if input.valid()?.token != blood_tickets.dummy.EMAIL_TOKEN { fail LinkExpired {} }
+    fn verify_email(move input: validate.Input<VerifyEmail>) -> () fails { LinkExpired, http.Answered, blood_tickets.database.Failed } {
+        let user = use_link(input.valid()?.token, .VerifyEmail)?
+        let _ = blood_tickets.database.run(sql"update users set email_verified = 1 where id = ${user}")?
     }
 
-    fn resend_verification() -> () fails { AlreadyVerified } {
-        if blood_tickets.users.current().email_verified { fail AlreadyVerified {} }
+    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.users.SignedOut, blood_tickets.database.Failed } {
+        let me = blood_tickets.users.current()?
+        if me.email_verified { fail AlreadyVerified {} }
+        send_link(me.id, .VerifyEmail)?
     }
-}
-
-priv fn session(user: blood_tickets.users.User) -> Session {
-    Session { token: "dummy-token", expires_at: "2027-01-22T09:00:00Z", user: user.clone() }
 }

@@ -6,30 +6,30 @@ namespace blood_tickets.orgs
 pub service Api {
     @http.get(path: "/", summary: "List your orgs")
     @http.query_struct(paging)
-    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Org>
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Org> fails { blood_tickets.database.Failed }
 
     @http.post(path: "/", status: 201, summary: "Create an org")
     @http.body(input)
-    fn create(move input: validate.Input<New>) -> Org fails { http.Answered }
+    fn create(move input: validate.Input<New>) -> Org fails { blood_tickets.users.SignedOut, http.Answered, blood_tickets.database.Failed }
 
     @http.get(path: "/{org}", summary: "Show an org")
     @openapi.operation(permission: "orgs.read")
-    fn get(org: u64) -> Org fails { std.NotFound }
+    fn get(org: u64) -> Org fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.patch(path: "/{org}", summary: "Update an org")
     @openapi.operation(permission: "orgs.update")
     @http.body(input)
-    fn update(org: u64, move input: validate.Input<Update>) -> Org fails { std.NotFound, http.Answered }
+    fn update(org: u64, move input: validate.Input<Update>) -> Org fails { std.NotFound, http.Answered, blood_tickets.database.Failed }
 
     @http.delete(path: "/{org}", summary: "Delete an org")
     @openapi.operation(permission: "orgs.delete")
-    fn delete(org: u64) -> () fails { std.NotFound }
+    fn delete(org: u64) -> () fails { std.NotFound, blood_tickets.database.Failed }
 
     /// Tickets in every project that isn't archived.
     @http.get(path: "/{org}/tickets", summary: "Search an org's tickets")
     @http.query_struct(filter, paging)
     @openapi.operation(id: "tickets.search", permission: "tickets.read")
-    fn tickets(org: u64, project: Vec<u64>, filter: blood_tickets.tickets.Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<blood_tickets.tickets.Ticket> fails { std.NotFound }
+    fn tickets(org: u64, project: Vec<u64>, filter: blood_tickets.tickets.Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<blood_tickets.tickets.Ticket> fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.mount(path: "/{org}/members")
     @openapi.mount(from: blood_tickets.members.Api.operations)

@@ -1,13 +1,14 @@
 # Blood tickets
 
-A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.19, to see how its HTTP routing works. Its contract is complete, but it answers with made-up data: nothing you send is saved, and no route checks your token or permissions yet.
+A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.19, to see how its HTTP routing works. What you send is saved in a SQLite file. No route checks your token or permissions yet, and emails are logged in place of being sent.
 
 ```sh
-blood run blood_tickets.main     # http://localhost:8080/api/docs
+blood run blood_tickets.main -- seed     # once, to fill tickets.db with made-up data
+blood run blood_tickets.main             # http://localhost:8080/api/docs
 blood check && blood lint && blood test
 ```
 
-You are always user 1 (`tariro@example.com`, password `correct horse battery`), who owns org 1 and is a member of org 2. `dummy.blood` has the tokens that work for emailed links and invitations.
+You are always user 1. In the made-up data that is `tariro@example.com`, who owns org 1 and is a member of org 2. Everyone's password there is `correct horse battery`, and `invitation-token` opens the invitation to `kofi@example.com`. Delete `tickets.db` to start over.
 
 ## Layout
 
@@ -25,16 +26,16 @@ Each feature has its own folder in `apps/blood-tickets`:
 | `model.blood` | The types it takes and returns |
 | `routes.blood` | Its paths, as a `service` |
 | `handlers.blood` | What each route does, as a `layer` |
-| `data.blood` | Its made-up rows and lookups, to be replaced by queries |
+| `data.blood` | Its queries |
 | `scope.blood` | Which org, project or ticket the URL names, for features mounted under it |
 
-`server` isn't a feature. It holds the settings and the request log.
+These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, and `mail` stands in for an email service.
 
 Each folder is also a namespace: files in `teams` start with `namespace blood_tickets.teams`, and other features write `blood_tickets.teams.find(org, team)`. Every feature uses the same names, `Api` for its routes, `Live` for its handlers, and `Current` for what the URL names. `rules.blood` holds the validation rules more than one feature uses, and `paging` splits lists into pages. Mark anything other features shouldn't call `priv`.
 
 ## Running it
 
-`HOST` and `PORT` come from the environment, then `.env`, then the defaults in `.env.example`. A wrong value stops it from starting.
+`HOST`, `PORT` and `DATABASE_PATH` come from the environment, then `.env`, then the defaults in `.env.example`. A wrong value stops it from starting.
 
 **Logs** go to stderr: readable lines in a terminal, JSON anywhere else. Each request has a line when it starts and one when it is answered, with the same `trace_id`, which is also the answer's `X-Request-Id`. Queries, headers and bodies are never logged. Neither are health checks, or requests `http` refuses before a route sees them, such as a body over 1 MB (413).
 
@@ -42,7 +43,21 @@ Each folder is also a namespace: files in `teams` start with `namespace blood_ti
 
 **Crashes** stop the whole server, since Blood can't recover from one: an overflow or a division by zero in any route ends every request. Whatever runs it must start it again when it exits. The last request in the log without an end is the one that did it.
 
-`GET /api/health` answers `ok`. It isn't in the API's document.
+`GET /api/health` answers `ok` while the server is up. `GET /api/ready` does too, but only when the database works. Neither is in the API's document.
+
+## The database
+
+It is SQLite, through Blood's own `sql.sqlite`, which is written in Blood and keeps SQLite's file format. `sqlite3 tickets.db` opens it.
+
+**Changing a table** takes a new migration at the end of `database/migrations.blood`. The server runs the ones a database doesn't have yet when it starts. There are no down migrations: undo one with another. The server won't start if a migration was edited after it ran.
+
+**Each request that changes something is one transaction.** When the answer is an error, nothing it did is kept, so a handler can write first and refuse later. Only one runs at a time, which is why checking that a slug is free and then using it is safe.
+
+**The tables hold the rules too:** one account per email, one org per slug, one project per key in an org, a project's team in the same org, and only org members on its teams. Deleting an org deletes everything in it.
+
+**When a query fails**, the reason is logged with the query, but not its values, and the answer is 500. It is 503 when another program held the file for over two seconds.
+
+**One request is answered at a time**, queries included. In a release build most take under a millisecond, checking a password takes 10 to 20 ms, and listing an org with 20,000 tickets takes 50 ms. Run one server for each database file.
 
 ## The contract
 
@@ -62,6 +77,7 @@ Each folder is also a namespace: files in `teams` start with `namespace blood_ti
 | 409 | It clashes with how things are now: the last owner, an archived project, a team that still has projects |
 | 410 | An emailed link or invitation no longer works |
 | 422 | Something in the body is wrong, field by field. This includes a slug, key or email that is taken |
+| 500, 503 | The database failed, or was busy |
 
 All under `/api`:
 

@@ -1,0 +1,48 @@
+namespace blood_tickets.auth
+
+/// Logs someone in for a month.
+priv fn start_session(user: u64) -> Session needs { blood_tickets.Services } fails { blood_tickets.database.Failed } {
+    let token = blood_tickets.secrets.token()?
+    let expires_at = blood_tickets.clock.after(30 * blood_tickets.clock.DAY)
+    let _ = blood_tickets.database.run(sql"
+        insert into sessions (token_hash, user_id, created_at, expires_at)
+        values (${blood_tickets.secrets.fingerprint(token)}, ${user}, ${blood_tickets.clock.now()}, ${expires_at})
+    ")?
+    Session { token, expires_at, user: blood_tickets.users.account(user)? }
+}
+
+/// What a link in an email is for.
+@derive(Copy, std.Json)
+@std.Json(rename_all: "snake_case")
+priv enum Purpose { ResetPassword, VerifyEmail }
+
+/// Emails someone a link. An earlier one for the same thing stops working.
+priv fn send_link(user: u64, purpose: Purpose) needs { blood_tickets.Services } fails { blood_tickets.database.Failed } {
+    let token = blood_tickets.secrets.token()?
+    let (subject, lasts) = match purpose {
+        .ResetPassword => ("Choose a new password", blood_tickets.clock.HOUR),
+        .VerifyEmail => ("Verify your email address", 7 * blood_tickets.clock.DAY),
+    }
+    let _ = blood_tickets.database.run(sql"
+        insert into email_links (token_hash, user_id, purpose, expires_at)
+        values (
+            ${blood_tickets.secrets.fingerprint(token)}, ${user}, ${blood_tickets.database.name_of(purpose)}, ${blood_tickets.clock.after(lasts)}
+        )
+        on conflict (user_id, purpose) do update set token_hash = excluded.token_hash, expires_at = excluded.expires_at
+    ")?
+    blood_tickets.mail.Mail.send(blood_tickets.users.account(user)?.email, subject, "Your token is ${token}")
+}
+
+@derive(Copy, sql.Row)
+priv struct Link { user_id: u64 }
+
+/// Whose link it is. It works once.
+priv fn use_link(token: str, purpose: Purpose) -> u64 needs { blood_tickets.database.Queries, std.sys.Clock } fails { LinkExpired, blood_tickets.database.Failed } {
+    let hash = blood_tickets.secrets.fingerprint(token)
+    let link = blood_tickets.database.first<Link>(sql"
+        select user_id from email_links
+        where token_hash = ${hash} and purpose = ${blood_tickets.database.name_of(purpose)} and expires_at > ${blood_tickets.clock.now()}
+    ")? ?? fail LinkExpired {}
+    let _ = blood_tickets.database.run(sql"delete from email_links where token_hash = ${hash}")?
+    link.user_id
+}

@@ -6,14 +6,14 @@ pub service Api {
     @http.get(path: "/", summary: "List members")
     @http.query_struct(filter, paging)
     @openapi.operation(permission: "members.read")
-    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member>
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member> fails { blood_tickets.database.Failed }
 
     @http.patch(path: "/{user}", summary: "Change a member's role")
     @http.body(input)
     @openapi.operation(permission: "members.update")
-    fn update(user: u64, move input: validate.Input<Update>) -> Member fails { std.NotFound, NotAnOwner, LastOwner, http.Answered }
+    fn update(user: u64, move input: validate.Input<Update>) -> Member fails { std.NotFound, NotAnOwner, LastOwner, http.Answered, blood_tickets.database.Failed }
 
     @http.delete(path: "/{user}", summary: "Remove a member")
     @openapi.operation(permission: "members.remove")
-    fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner }
+    fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner, blood_tickets.database.Failed }
 }

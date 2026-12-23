@@ -1,6 +1,6 @@
 namespace blood_tickets.orgs
 
-@derive(Eq, Show, std.Json, openapi.Schema)
+@derive(Eq, Show, std.Json, openapi.Schema, sql.Row)
 @std.Json(rename_all: "camelCase")
 pub struct Org {
     id: u64,

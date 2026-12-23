@@ -7,18 +7,18 @@ pub service Api {
     @http.get(path: "/", summary: "List pending invitations")
     @http.query_struct(paging)
     @openapi.operation(permission: "members.invite")
-    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Invitation>
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Invitation> fails { blood_tickets.database.Failed }
 
     @http.post(path: "/", status: 201, summary: "Invite someone")
     @http.body(input)
     @openapi.operation(permission: "members.invite")
-    fn create(move input: validate.Input<New>) -> Invitation fails { http.Answered }
+    fn create(move input: validate.Input<New>) -> Invitation fails { http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/{invitation}/resend", summary: "Send an invitation again, with a new link")
     @openapi.operation(permission: "members.invite")
-    fn resend(invitation: u64) -> Invitation fails { std.NotFound }
+    fn resend(invitation: u64) -> Invitation fails { std.NotFound, blood_tickets.database.Failed }
 
     @http.delete(path: "/{invitation}", summary: "Cancel an invitation")
     @openapi.operation(permission: "members.invite")
-    fn revoke(invitation: u64) -> () fails { std.NotFound }
+    fn revoke(invitation: u64) -> () fails { std.NotFound, blood_tickets.database.Failed }
 }

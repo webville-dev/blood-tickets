@@ -1,0 +1,159 @@
+/// The tables, and how queries are run.
+namespace blood_tickets.database
+
+/// The server answers one request at a time, so waiting for another program to finish writing holds
+/// everyone up. It gives up after two seconds and answers 503.
+pub const OPTIONS: sql.sqlite.OpenOptions = sql.sqlite.OpenOptions { busy_ms: 2000 }
+
+/// Every change ever made to the tables, oldest first. The database remembers which ones it has.
+///
+/// To change a table, add a migration to the end. One that has run anywhere can't be edited: the
+/// server refuses to start on a database whose copy differs.
+pub fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration { version: 1, name: "users", up: USERS },
+        sql.Migration { version: 2, name: "orgs", up: ORGS },
+        sql.Migration { version: 3, name: "teams and projects", up: PROJECTS },
+        sql.Migration { version: 4, name: "tickets", up: TICKETS },
+    ]
+}
+
+/// Times are text such as `2026-12-23T09:00:00Z`, which sorts in the order things happened.
+/// `autoincrement` stops the ID of something deleted from being used again.
+priv const USERS: str = """
+create table users (
+    id integer primary key autoincrement,
+    email text not null unique collate nocase,
+    email_verified integer not null default 0 check (email_verified in (0, 1)),
+    name text not null,
+    avatar_url text,
+    password_hash text not null,
+    created_at text not null
+) strict;
+
+create table sessions (
+    token_hash text primary key,
+    user_id integer not null references users (id) on delete cascade,
+    created_at text not null,
+    expires_at text not null
+) strict;
+create index sessions_user on sessions (user_id);
+
+create table email_links (
+    token_hash text primary key,
+    user_id integer not null references users (id) on delete cascade,
+    purpose text not null check (purpose in ('reset_password', 'verify_email')),
+    expires_at text not null,
+    unique (user_id, purpose)
+) strict;
+"""
+
+priv const ORGS: str = """
+create table orgs (
+    id integer primary key autoincrement,
+    name text not null,
+    slug text not null unique,
+    created_at text not null
+) strict;
+
+create table org_members (
+    org_id integer not null references orgs (id) on delete cascade,
+    user_id integer not null references users (id),
+    role text not null check (role in ('OWNER', 'ADMIN', 'MEMBER')),
+    joined_at text not null,
+    primary key (org_id, user_id)
+) strict;
+create index org_members_user on org_members (user_id);
+
+create table invitations (
+    id integer primary key autoincrement,
+    org_id integer not null references orgs (id) on delete cascade,
+    invited_by integer not null references users (id),
+    email text not null collate nocase,
+    role text not null check (role in ('ADMIN', 'MEMBER')),
+    token_hash text not null unique,
+    expires_at text not null,
+    created_at text not null,
+    unique (org_id, email)
+) strict;
+"""
+
+/// Teams and projects repeat their org's ID in what refers to them, so the database itself refuses
+/// a project whose team is in another org, and a team member who isn't in the org.
+priv const PROJECTS: str = """
+create table teams (
+    id integer primary key autoincrement,
+    org_id integer not null references orgs (id) on delete cascade,
+    name text not null,
+    created_at text not null,
+    unique (org_id, id)
+) strict;
+
+create table team_members (
+    org_id integer not null,
+    team_id integer not null,
+    user_id integer not null,
+    added_at text not null,
+    primary key (team_id, user_id),
+    foreign key (org_id, team_id) references teams (org_id, id) on delete cascade,
+    foreign key (org_id, user_id) references org_members (org_id, user_id) on delete cascade
+) strict;
+create index team_members_member on team_members (org_id, user_id);
+
+create table projects (
+    id integer primary key autoincrement,
+    org_id integer not null references orgs (id) on delete cascade,
+    team_id integer not null,
+    key text not null,
+    name text not null,
+    description text,
+    last_ticket integer not null default 0,
+    archived_at text,
+    created_at text not null,
+    unique (org_id, key),
+    foreign key (org_id, team_id) references teams (org_id, id)
+) strict;
+create index projects_team on projects (org_id, team_id);
+"""
+
+priv const TICKETS: str = """
+create table tickets (
+    id integer primary key autoincrement,
+    project_id integer not null references projects (id) on delete cascade,
+    number integer not null,
+    title text not null,
+    description text,
+    status text not null check (status in ('backlog', 'todo', 'in_progress', 'in_review', 'done', 'cancelled')),
+    priority text not null check (priority in ('low', 'medium', 'high', 'urgent')),
+    reporter_id integer not null references users (id),
+    assignee_id integer references users (id),
+    due_on text,
+    created_at text not null,
+    updated_at text not null,
+    unique (project_id, number)
+) strict;
+create index tickets_assignee on tickets (assignee_id);
+
+create table ticket_events (
+    id integer primary key autoincrement,
+    ticket_id integer not null references tickets (id) on delete cascade,
+    user_id integer not null references users (id),
+    at text not null,
+    kind text not null,
+    old_text text,
+    new_text text,
+    old_user_id integer references users (id),
+    new_user_id integer references users (id)
+) strict;
+create index ticket_events_ticket on ticket_events (ticket_id);
+
+create table comments (
+    id integer primary key autoincrement,
+    ticket_id integer not null references tickets (id) on delete cascade,
+    author_id integer not null references users (id),
+    body text not null,
+    created_at text not null,
+    edited_at text
+) strict;
+create index comments_ticket on comments (ticket_id);
+"""

@@ -1,38 +1,41 @@
 namespace blood_tickets.comments
 
-pub layer Live: Api needs { blood_tickets.tickets.Current, blood_tickets.projects.Current, blood_tickets.orgs.Current } {
-    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Comment> {
-        let ticket = blood_tickets.tickets.Current.id()
-        paging.of([c.clone() for c in all() if c.ticket_id == ticket])
+pub layer Live: Api needs {
+    blood_tickets.database.Queries, std.sys.Clock,
+    blood_tickets.tickets.Current, blood_tickets.projects.Current, blood_tickets.orgs.Current,
+} {
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Comment> fails { blood_tickets.database.Failed } {
+        paging.read<Row>(select(sql"c.ticket_id = ${blood_tickets.tickets.Current.id()}"), sql"c.id")?.map({ row => from_row(row) })
     }
 
-    fn create(move input: validate.Input<Body>) -> Comment fails { blood_tickets.projects.Archived, http.Answered } {
+    fn create(move input: validate.Input<Body>) -> Comment fails { blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed } {
         let written = input.valid()?
         let _ = blood_tickets.projects.Current.open()?
-        Comment {
-            id: blood_tickets.dummy.NEW_ID,
-            ticket_id: blood_tickets.tickets.Current.id(),
-            author: blood_tickets.users.current().as_person(),
-            body: written.body.clone(),
-            created_at: blood_tickets.dummy.NOW,
-            edited_at: .None,
-        }
+        let ticket = blood_tickets.tickets.Current.id()
+        let id = blood_tickets.database.add(sql"
+            insert into comments (ticket_id, author_id, body, created_at)
+            values (${ticket}, ${blood_tickets.users.current_id()}, ${written.body}, ${blood_tickets.clock.now()})
+            returning id
+        ")?
+        find(ticket, id) ?? fail .Broken
     }
 
-    fn update(comment: u64, move input: validate.Input<Body>) -> Comment fails { std.NotFound, NotAuthor, blood_tickets.projects.Archived, http.Answered } {
+    fn update(comment: u64, move input: validate.Input<Body>) -> Comment fails { std.NotFound, NotAuthor, blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed } {
         let written = input.valid()?
         let _ = blood_tickets.projects.Current.open()?
         let found = find(blood_tickets.tickets.Current.id(), comment)?
-        if found.author.id != blood_tickets.dummy.CURRENT_USER { fail NotAuthor {} }
+        if found.author.id != blood_tickets.users.current_id() { fail NotAuthor {} }
         found.body = written.body.clone()
-        found.edited_at = .Some(blood_tickets.dummy.NOW)
+        found.edited_at = .Some(blood_tickets.clock.now())
+        let _ = blood_tickets.database.run(sql"update comments set body = ${found.body}, edited_at = ${found.edited_at} where id = ${comment}")?
         found
     }
 
-    fn delete(comment: u64) -> () fails { std.NotFound, MayNotDelete, blood_tickets.projects.Archived } {
+    fn delete(comment: u64) -> () fails { std.NotFound, MayNotDelete, blood_tickets.projects.Archived, blood_tickets.database.Failed } {
         let _ = blood_tickets.projects.Current.open()?
         let found = find(blood_tickets.tickets.Current.id(), comment)?
-        let may = blood_tickets.members.permissions(blood_tickets.orgs.Current.id())
-        if found.author.id != blood_tickets.dummy.CURRENT_USER && !may.contains(.CommentsDelete) { fail MayNotDelete {} }
+        let may = blood_tickets.members.permissions(blood_tickets.orgs.Current.id())?
+        if found.author.id != blood_tickets.users.current_id() && !may.contains(.CommentsDelete) { fail MayNotDelete {} }
+        let _ = blood_tickets.database.run(sql"delete from comments where id = ${comment}")?
     }
 }

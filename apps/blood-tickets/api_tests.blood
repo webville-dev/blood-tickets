@@ -1,63 +1,142 @@
 /// Requests sent through the whole API, without a socket.
 namespace blood_tickets
 
-priv fn status(method: http.Method, path: str, body: str = "") -> u16 {
-    provide { Live, Api.App } { http.call(method, "/api${path}", "", body).status }
+/// The whole API. Provide it with a database: `sql.sqlite.MemoryWith(blood_tickets.in_memory())`.
+pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, Outbox, blood_tickets.server.Whole }
+
+/// An empty database in memory, with the tables.
+pub fn in_memory() -> sql.sqlite.MemoryOptions { sql.sqlite.MemoryOptions { migrations: blood_tickets.database.migrations() } }
+
+/// Puts emails in the log, for tests that need what is in them.
+priv layer Outbox: blood_tickets.mail.Mail needs { std.Log } {
+    fn send(_to: str, _subject: str, text: str) { std.Log.info(text) }
+}
+
+priv fn status(method: http.Method, path: str, body: str = "") -> u16 needs { http.App } {
+    http.call(method, "/api${path}", "", body).status
 }
 
 test "one org's URL can't reach another org's things" {
-    // Team 3, project 3 and ticket 4 exist, but in Globex (org 2).
-    assert status(.Get, "/orgs/2/teams/3") == 200
-    assert status(.Get, "/orgs/1/teams/3") == 404
-    assert status(.Get, "/orgs/2/projects/3/tickets/1") == 200
-    assert status(.Get, "/orgs/1/projects/3/tickets/1") == 404
-    // Comment 3 is on another ticket.
-    assert status(.Delete, "/orgs/1/projects/1/tickets/1/comments/3") == 404
-    assert status(.Get, "/orgs/9/teams") == 404
-    // Nor can they be put in what is sent: Lena isn't in Globex.
-    assert status(.Patch, "/orgs/2/projects/3/tickets/1", "{\"assigneeId\":3}") == 422
-    assert status(.Patch, "/orgs/1/projects/1", "{\"teamId\":3}") == 422
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
+        // Team 3, project 3 and ticket 4 exist, but in Globex (org 2).
+        assert status(.Get, "/orgs/2/teams/3") == 200
+        assert status(.Get, "/orgs/1/teams/3") == 404
+        assert status(.Get, "/orgs/2/projects/3/tickets/1") == 200
+        assert status(.Get, "/orgs/1/projects/3/tickets/1") == 404
+        // Comment 3 is on another ticket.
+        assert status(.Delete, "/orgs/1/projects/1/tickets/1/comments/3") == 404
+        assert status(.Get, "/orgs/9/teams") == 404
+        // SQLite's numbers stop at half of this.
+        assert status(.Get, "/orgs/18446744073709551615/teams") == 404
+        // Nor can they be put in what is sent: Lena isn't in Globex.
+        assert status(.Patch, "/orgs/2/projects/3/tickets/1", "{\"assigneeId\":3}") == 422
+        assert status(.Patch, "/orgs/1/projects/1", "{\"teamId\":3}") == 422
+    }
 }
 
 test "only an owner can make an owner, and an org always keeps one" {
-    // You own Acme (org 1), but are only a member of Globex.
-    assert status(.Patch, "/orgs/1/members/2", "{\"role\":\"OWNER\"}") == 200
-    assert status(.Patch, "/orgs/2/members/1", "{\"role\":\"OWNER\"}") == 403
-    assert status(.Patch, "/orgs/1/members/1", "{\"role\":\"ADMIN\"}") == 409
-    assert status(.Delete, "/orgs/1/members/1") == 409
-    assert status(.Post, "/orgs/1/invitations", "{\"email\":\"a@b.co\",\"role\":\"OWNER\"}") == 422
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
+        // You own Acme (org 1), but are only a member of Globex.
+        assert status(.Patch, "/orgs/2/members/1", "{\"role\":\"OWNER\"}") == 403
+        assert status(.Patch, "/orgs/1/members/1", "{\"role\":\"ADMIN\"}") == 409
+        assert status(.Delete, "/orgs/1/members/1") == 409
+        // With a second owner, the first can step down.
+        assert status(.Patch, "/orgs/1/members/2", "{\"role\":\"OWNER\"}") == 200
+        assert status(.Patch, "/orgs/1/members/1", "{\"role\":\"ADMIN\"}") == 200
+        assert status(.Post, "/orgs/1/invitations", "{\"email\":\"a@b.co\",\"role\":\"OWNER\"}") == 422
+    }
 }
 
 test "other people's comments are theirs" {
-    // Comment 2 is Sam's. Owning Acme lets you delete it, not reword it.
-    assert status(.Patch, "/orgs/1/projects/1/tickets/1/comments/2", "{\"body\":\"No.\"}") == 403
-    assert status(.Delete, "/orgs/1/projects/1/tickets/1/comments/2") == 204
-    assert status(.Delete, "/orgs/2/projects/3/tickets/1/comments/4") == 403
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
+        // Comment 2 is Sam's. Owning Acme lets you delete it, not reword it.
+        assert status(.Patch, "/orgs/1/projects/1/tickets/1/comments/2", "{\"body\":\"No.\"}") == 403
+        assert status(.Delete, "/orgs/1/projects/1/tickets/1/comments/2") == 204
+        assert status(.Delete, "/orgs/2/projects/3/tickets/1/comments/4") == 403
+    }
 }
 
 test "nothing in an archived project can change, but it can be read" {
-    let ticket = "/orgs/1/projects/4/tickets/1"
-    assert status(.Get, ticket) == 200
-    assert status(.Patch, ticket, "{\"title\":\"New\"}") == 409
-    assert status(.Delete, ticket) == 409
-    assert status(.Post, "/orgs/1/projects/4/tickets", "{\"title\":\"New\"}") == 409
-    assert status(.Post, "${ticket}/comments", "{\"body\":\"Hi\"}") == 409
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
+        let ticket = "/orgs/1/projects/4/tickets/1"
+        assert status(.Get, ticket) == 200
+        assert status(.Patch, ticket, "{\"title\":\"New\"}") == 409
+        assert status(.Delete, ticket) == 409
+        assert status(.Post, "/orgs/1/projects/4/tickets", "{\"title\":\"New\"}") == 409
+        assert status(.Post, "${ticket}/comments", "{\"body\":\"Hi\"}") == 409
+    }
 }
 
 test "a new user brings an org or an invitation, never both" {
-    let person = "\"name\":\"Ada\",\"email\":\"ada@example.com\",\"password\":\"long enough to pass\""
-    assert status(.Post, "/auth/sign-up", "{${person},\"orgName\":\"Engines\"}") == 201
-    assert status(.Post, "/auth/sign-up", "{${person},\"invitationToken\":\"invitation-token\"}") == 201
-    assert status(.Post, "/auth/sign-up", "{${person}}") == 422
-    assert status(.Post, "/auth/sign-up", "{${person},\"orgName\":\"Engines\",\"invitationToken\":\"invitation-token\"}") == 422
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
+        let password = "\"password\":\"long enough to pass\""
+        let ada = "\"name\":\"Ada\",\"email\":\"ada@example.com\",${password}"
+        let kofi = "\"name\":\"Kofi\",\"email\":\"Kofi@example.com\",${password}"
+        let token = "\"invitationToken\":\"${blood_tickets.database.INVITATION_TOKEN}\""
+        assert status(.Post, "/auth/sign-up", "{${ada}}") == 422
+        assert status(.Post, "/auth/sign-up", "{${ada},\"orgName\":\"Acme!\",${token}}") == 422
+        // The invitation is Kofi's, and trying it leaves nothing of Ada's behind.
+        assert status(.Post, "/auth/sign-up", "{${ada},${token}}") == 422
+        assert status(.Post, "/auth/sign-up", "{${ada},\"orgName\":\"Acme!\"}") == 201
+        assert blood_tickets.database.value<str>(sql"
+            select o.slug || ' ' || m.role from org_members m join orgs o on o.id = m.org_id join users u on u.id = m.user_id
+            where u.email = 'ada@example.com'
+        ")? == "acme-2 OWNER"
+        assert status(.Post, "/auth/sign-up", "{${kofi},${token}}") == 201
+        assert blood_tickets.members.has_email(1, "kofi@example.com")?
+        // It is used up now.
+        assert status(.Post, "/invitations/preview", "{\"token\":\"${blood_tickets.database.INVITATION_TOKEN}\"}") == 410
+    }
+}
+
+test "a password is chosen again with the link from an email, once and within the hour" {
+    let lines = log.Ring.Buffer.new(20)
+    defer lines.close()
+    provide { Testing, log.Ring(lines), sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
+        assert log_in(blood_tickets.database.PASSWORD) == 200
+        let reset = "{\"token\":\"${emailed(lines)?}\",\"password\":\"a different password\"}"
+        assert status(.Post, "/auth/password/reset", reset) == 204
+        assert log_in(blood_tickets.database.PASSWORD) == 401
+        assert log_in("a different password") == 200
+        assert status(.Post, "/auth/password/reset", reset) == 410
+        let late = "{\"token\":\"${emailed(lines)?}\",\"password\":\"a different password\"}"
+        std.sys.Clock.Test.advance(std.time.seconds(3601))
+        assert status(.Post, "/auth/password/reset", late) == 410
+    }
+}
+
+priv fn log_in(password: str) -> u16 needs { http.App } {
+    status(.Post, "/auth/login", "{\"email\":\"sam@example.com\",\"password\":\"${password}\"}")
+}
+
+/// The token in the email that Sam gets after forgetting a password.
+priv fn emailed(lines: log.Ring.Buffer) -> str needs { http.App } fails { std.NotFound } {
+    let _ = status(.Post, "/auth/password/forgot", "{\"email\":\"sam@example.com\"}")
+    for line in lines.drain() { if std.text.contains(line.msg, "token is ") { return std.text.rsplit_once(line.msg, " ")?.after.clone() } }
+    fail std.NotFound {}
+}
+
+test "a server without its database says it isn't ready" {
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        assert status(.Get, "/ready") == 200
+        let _ = blood_tickets.database.run(sql"drop table schema_migrations")?
+        assert status(.Get, "/ready") == 500 && status(.Get, "/health") == 200
+    }
 }
 
 test "a page past the end is empty, and an oversized one is refused" {
-    provide { Live, Api.App } {
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.database.seed()?
         assert http.call(.Get, "/api/orgs/1/teams?page=2&perPage=1").body is .Text(json) && json.contains("\"Mobile\"") && json.contains("\"total\":2")
         assert http.call(.Get, "/api/orgs/1/teams?page=18446744073709551615").body == .Text("{\"items\":[],\"page\":18446744073709551615,\"perPage\":50,\"total\":2}")
+        assert status(.Get, "/orgs/1/teams?perPage=101") == 400
     }
-    assert status(.Get, "/orgs/1/teams?perPage=101") == 400
 }
 
 test "the document has every route once, only permissions that exist, and camelCase fields" {

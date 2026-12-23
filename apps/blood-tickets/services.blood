@@ -1,0 +1,4 @@
+namespace blood_tickets
+
+/// What the features use from outside: the database, the log, the time, random bytes and email.
+pub bundle Services = { sql.Db, std.Log, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail }

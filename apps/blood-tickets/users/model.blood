@@ -1,6 +1,6 @@
 namespace blood_tickets.users
 
-@derive(Eq, Show, std.Json, openapi.Schema)
+@derive(Eq, Show, std.Json, openapi.Schema, sql.Row)
 @std.Json(rename_all: "camelCase")
 pub struct User {
     id: u64,
@@ -36,3 +36,12 @@ pub struct ChangePassword {
     @validate.Rules(min_length: 1) current_password: str,
     @validate.Rules(min_length: 12, max_length: 200) new_password: str,
 }
+
+/// Nobody is logged in.
+@derive(Copy)
+pub struct SignedOut {}
+
+impl http.Status for SignedOut { fn status(_e: Self) -> u16 { 401 } }
+
+/// Every route that isn't public is already described as answering this.
+impl openapi.Failure for SignedOut { fn answers(mut _b: openapi.Builder) { () } }

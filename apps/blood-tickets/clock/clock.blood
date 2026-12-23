@@ -1,0 +1,12 @@
+/// Times the way the API and the database write them: `2026-12-23T09:00:00Z`.
+namespace blood_tickets.clock
+
+pub fn now() -> str needs { std.sys.Clock } { after(0) }
+
+pub fn after(seconds: i64) -> str needs { std.sys.Clock } {
+    let whole = std.time.wall_ns() / 1_000_000_000 + seconds
+    std.time.format_rfc3339(std.time.Timestamp { ns: whole * 1_000_000_000 })
+}
+
+pub const HOUR: i64 = 3600
+pub const DAY: i64 = 86400
