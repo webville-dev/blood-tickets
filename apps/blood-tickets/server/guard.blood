@@ -1,0 +1,42 @@
+namespace blood_tickets.server
+
+/// Who may use each route, from what the routes themselves say.
+priv const ACCESS: Vec<openapi.Access> = openapi.access(blood_tickets.Api.contract(), blood_tickets.Api.description())
+
+/// Everything an org owns is under this.
+priv const ORG: str = "/api/orgs/{org}"
+
+priv struct Who { user: u64, token_hash: str }
+
+/// Decides whether a request may reach its handler, and who it is from.
+///
+/// - A route needs a login unless it says `public: true`.
+/// - Anything in an org needs you to be in it. To anyone else it doesn't exist.
+/// - A route with a `permission` needs your role in that org to have it.
+priv fn admit(req: http.Request) -> Who needs { blood_tickets.database.Queries, std.sys.Clock } fails { http.Answered, blood_tickets.database.Failed } {
+    let nobody = Who { user: 0, token_hash: "" }
+    // No route: the answer is a 404 or 405 whoever asks.
+    let .Some(pattern) = req.route_pattern() else { return nobody }
+    let route = "${pattern}"
+    let method = if req.method() == .Head { http.Method.Get } else { req.method() }
+    // One that isn't listed would be a mistake here, so it is closed to everyone but the logged in.
+    let rule = ACCESS.find({ a => a.method == method && a.path == route })
+    if rule is .Some(open) && open.is_public { return nobody }
+
+    let token_hash = blood_tickets.secrets.fingerprint(req.bearer() ?? "")
+    let user = blood_tickets.auth.owner(token_hash)? ?? fail http.Answered {
+        answer: http.Response.status_problem(401).with_header("WWW-Authenticate", "Bearer"),
+    }
+    let permission = if rule is .Some(found) { found.permission.clone() } else { "" }
+    if std.text.starts_with(route, ORG) {
+        let org = std.text.parse_u64(req.param(0) ?? "") ?? fail http.Answered { answer: http.Response.status_problem(404) }
+        let role = blood_tickets.members.role(org, user)? ?? fail http.Answered { answer: http.Response.status_problem(404) }
+        if permission != "" && !role.permissions().any({ p => blood_tickets.database.name_of(p) == permission }) {
+            fail http.Answered { answer: http.problem(403, "This needs the `${permission}` permission") }
+        }
+    } else if permission != "" {
+        // Roles are only held in an org, so nobody has a permission anywhere else.
+        fail http.Answered { answer: http.Response.status_problem(403) }
+    }
+    Who { user, token_hash }
+}

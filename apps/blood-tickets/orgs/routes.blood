@@ -10,7 +10,7 @@ pub service Api {
 
     @http.post(path: "/", status: 201, summary: "Create an org")
     @http.body(input)
-    fn create(move input: validate.Input<New>) -> Org fails { blood_tickets.users.SignedOut, http.Answered, blood_tickets.database.Failed }
+    fn create(move input: validate.Input<New>) -> Org fails { http.Answered, blood_tickets.database.Failed }
 
     @http.get(path: "/{org}", summary: "Show an org")
     @openapi.operation(permission: "orgs.read")

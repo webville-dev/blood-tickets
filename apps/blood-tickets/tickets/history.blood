@@ -13,7 +13,7 @@ priv fn changes_to(old: Ticket, new: Ticket) -> Vec<Change> {
 }
 
 /// Adds to a ticket's history that you changed it.
-priv fn record(ticket: u64, change: Change) needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
+priv fn record(ticket: u64, change: Change) needs { blood_tickets.database.Queries, blood_tickets.users.Me, std.sys.Clock } fails { blood_tickets.database.Failed } {
     let kind = "created"
     let (old_text, new_text): (Option<str>, Option<str>) = (.None, .None)
     let (old_user, new_user): (Option<u64>, Option<u64>) = (.None, .None)
@@ -40,7 +40,7 @@ priv fn record(ticket: u64, change: Change) needs { blood_tickets.database.Queri
     }
     let _ = blood_tickets.database.run(sql"
         insert into ticket_events (ticket_id, user_id, at, kind, old_text, new_text, old_user_id, new_user_id)
-        values (${ticket}, ${blood_tickets.users.current_id()}, ${blood_tickets.clock.now()}, ${kind}, ${old_text}, ${new_text}, ${old_user}, ${new_user})
+        values (${ticket}, ${blood_tickets.users.Me.id()}, ${blood_tickets.clock.now()}, ${kind}, ${old_text}, ${new_text}, ${old_user}, ${new_user})
     ")?
 }
 

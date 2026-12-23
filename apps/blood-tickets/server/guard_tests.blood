@@ -1,0 +1,80 @@
+/// Who gets in. Tests everywhere else are logged in as someone who may do what they do.
+namespace blood_tickets.server
+
+priv fn status(method: http.Method, path: str, token: str = "", body: str = "") -> u16 needs { http.App } {
+    http.call(method, "/api${path}", if token == "" { "" } else { "Authorization: Bearer ${token}" }, body).status
+}
+
+/// Logs in, and returns the token.
+priv fn log_in(email: str, password: str) -> str needs { http.App } fails { std.NotFound, std.json.Bad } {
+    let answer = http.call(.Post, "/api/auth/login", "", "{\"email\":\"${email}\",\"password\":\"${password}\"}")
+    let http.Body.Text(json) = answer.body else { fail std.NotFound {} }
+    std.json.decode<blood_tickets.auth.Session>(json)?.token
+}
+
+test "every route needs a login, except the ones that say they are public" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let open: Vec<str> = []
+        for route in blood_tickets.Api.contract().endpoints {
+            let path = route.path.clone()
+            for name in ["org", "user", "invitation", "team", "project", "number", "comment", "file"] { path = std.text.replace(path, "{${name}}", "1") }
+            assert !path.contains("{")
+            if http.call(route.method, path).status != 401 { open.push(route.operation.clone()) }
+        }
+        assert open == [
+            "sign_up", "login", "forgot_password", "reset_password", "verify_email", "preview_invitation",
+            "roles", "permissions", "page", "document", "asset", "health", "ready",
+        ]
+    }
+}
+
+test "you are whoever your login says, until it ends" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let token = log_in("lena@example.com", blood_tickets.database.PASSWORD)?
+        assert http.call(.Get, "/api/me", "Authorization: Bearer ${token}").body is .Text(json) && json.contains("lena@example.com")
+        assert status(.Get, "/me", "${token}x") == 401
+        assert status(.Post, "/auth/logout", token) == 204
+        assert status(.Get, "/me", token) == 401
+        let month = log_in("lena@example.com", blood_tickets.database.PASSWORD)?
+        std.sys.Clock.Test.advance(std.time.seconds(31 * blood_tickets.clock.DAY))
+        assert status(.Get, "/me", month) == 401
+    }
+}
+
+test "changing your password logs out everyone but you" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let (here, elsewhere) = (log_in("sam@example.com", blood_tickets.database.PASSWORD)?, log_in("sam@example.com", blood_tickets.database.PASSWORD)?)
+        let change = "{\"currentPassword\":\"${blood_tickets.database.PASSWORD}\",\"newPassword\":\"a different password\"}"
+        assert status(.Put, "/me/password", here, change) == 204
+        assert status(.Get, "/me", here) == 200 && status(.Get, "/me", elsewhere) == 401
+        // Other people stay logged in.
+        assert status(.Get, "/me", "token-1") == 200
+    }
+}
+
+test "a role lets you do what its permissions say, and an org you aren't in doesn't exist" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let (owner, admin, member) = ("token-1", "token-2", "token-3")
+        // Lena is only a member of Acme.
+        assert status(.Get, "/orgs/1/teams", member) == 200
+        assert status(.Post, "/orgs/1/teams", member, "{\"name\":\"Design\"}") == 403
+        assert status(.Get, "/orgs/1/invitations", member) == 403
+        assert status(.Post, "/orgs/1/projects/1/tickets", member, "{\"title\":\"Slow search\"}") == 201
+        assert status(.Delete, "/orgs/1/projects/1/tickets/1", member) == 403
+        // Sam is an admin, who can do all of it but delete the org.
+        assert status(.Post, "/orgs/1/teams", admin, "{\"name\":\"Design\"}") == 201
+        assert status(.Delete, "/orgs/1", admin) == 403
+        assert status(.Patch, "/orgs/1/members/2", admin, "{\"role\":\"OWNER\"}") == 403
+        // Lena isn't in Globex, whatever the route.
+        assert status(.Get, "/orgs/2", member) == 404 && status(.Get, "/orgs/2/teams", member) == 404
+        assert status(.Patch, "/orgs/2/projects/3/tickets/1/comments/4", member, "{\"body\":\"Mine\"}") == 404
+        assert http.call(.Get, "/api/orgs", "Authorization: Bearer ${member}").body is .Text(json) && !json.contains("Globex")
+        // A role counts as soon as it changes.
+        assert status(.Patch, "/orgs/1/members/3", owner, "{\"role\":\"ADMIN\"}") == 200
+        assert status(.Get, "/orgs/1/invitations", member) == 200
+    }
+}

@@ -1,11 +1,7 @@
 namespace blood_tickets.users
 
-/// Whoever is asking: always the first user, until requests have to come with a login.
-pub fn current_id() -> u64 { 1 }
-
-pub fn current() -> User needs { blood_tickets.database.Queries } fails { SignedOut, blood_tickets.database.Failed } {
-    blood_tickets.database.first<User>(select(current_id()))? ?? fail SignedOut {}
-}
+/// The account of whoever is asking.
+pub fn current() -> User needs { blood_tickets.database.Queries, Me } fails { blood_tickets.database.Failed } { account(Me.id())? }
 
 /// The account of someone who exists.
 pub fn account(id: u64) -> User needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {

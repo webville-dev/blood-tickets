@@ -1,6 +1,6 @@
 namespace blood_tickets.projects
 
-pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Clock, blood_tickets.orgs.Current } {
+pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Clock, blood_tickets.users.Me, blood_tickets.orgs.Current } {
     fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Project> fails { blood_tickets.database.Failed } {
         let where = sql.and_all([
             sql"org_id = ${blood_tickets.orgs.Current.id()}",

@@ -1,0 +1,14 @@
+namespace blood_tickets.users
+
+/// Whoever sent the request.
+pub service Me {
+    /// 0 on a public route, which is nobody: no user, member or row has that ID.
+    fn id() -> u64
+    /// Which login they are using, as it is stored.
+    fn session() -> str
+}
+
+pub layer SignedIn(user: u64, token_hash: str): Me {
+    fn id() -> u64 { user }
+    fn session() -> str { token_hash.clone() }
+}

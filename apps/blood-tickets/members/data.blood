@@ -49,7 +49,15 @@ pub fn has_email(org: u64, email: str) -> bool needs { blood_tickets.database.Qu
     match blood_tickets.users.with_email(email)? { .Some(user) => exists(org, user)?, .None => false }
 }
 
-/// What you may do in an org. Nothing when you aren't in it.
-pub fn permissions(org: u64) -> Vec<blood_tickets.access.Permission> needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
-    try { find(org, blood_tickets.users.current_id())?.role.permissions() } catch { std.NotFound { .. } => [], _ => ? }
+@derive(Copy, sql.Row)
+priv struct Held { role: blood_tickets.access.Role }
+
+/// Someone's role in an org, when they are in it.
+pub fn role(org: u64, user: u64) -> Option<blood_tickets.access.Role> needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.first<Held>(sql"select role from org_members where org_id = ${org} and user_id = ${user}")?.map({ move held => held.role })
+}
+
+/// Whether your role in an org allows something.
+pub fn may(org: u64, permission: blood_tickets.access.Permission) -> bool needs { blood_tickets.database.Queries, blood_tickets.users.Me } fails { blood_tickets.database.Failed } {
+    match role(org, blood_tickets.users.Me.id())? { .Some(mine) => mine.permissions().contains(permission), .None => false }
 }

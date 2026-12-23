@@ -35,8 +35,9 @@ pub layer Live: Api needs { blood_tickets.Services } {
         start_session(user)?
     }
 
-    /// Ends nothing yet: which session a request belongs to isn't read until logins are required.
-    fn logout() -> () fails { blood_tickets.database.Failed } { () }
+    fn logout() -> () fails { blood_tickets.database.Failed } {
+        let _ = blood_tickets.database.run(sql"delete from sessions where token_hash = ${blood_tickets.users.Me.session()}")?
+    }
 
     fn forgot_password(move input: validate.Input<ForgotPassword>) -> () fails { http.Answered, blood_tickets.database.Failed } {
         if blood_tickets.users.with_email(input.valid()?.email)? is .Some(user) { send_link(user, .ResetPassword)? }
@@ -55,7 +56,7 @@ pub layer Live: Api needs { blood_tickets.Services } {
         let _ = blood_tickets.database.run(sql"update users set email_verified = 1 where id = ${user}")?
     }
 
-    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.users.SignedOut, blood_tickets.database.Failed } {
+    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.database.Failed } {
         let me = blood_tickets.users.current()?
         if me.email_verified { fail AlreadyVerified {} }
         send_link(me.id, .VerifyEmail)?

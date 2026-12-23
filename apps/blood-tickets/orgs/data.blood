@@ -1,14 +1,14 @@
 namespace blood_tickets.orgs
 
 /// The orgs you are in. Anyone else's might as well not exist.
-priv fn yours() -> sql.Query {
+priv fn yours() -> sql.Query needs { blood_tickets.users.Me } {
     sql"
         select o.id, o.name, o.slug, m.role, o.created_at
-        from orgs o join org_members m on m.org_id = o.id and m.user_id = ${blood_tickets.users.current_id()}
+        from orgs o join org_members m on m.org_id = o.id and m.user_id = ${blood_tickets.users.Me.id()}
     "
 }
 
-priv fn find(id: u64) -> Org needs { blood_tickets.database.Queries } fails { std.NotFound, blood_tickets.database.Failed } {
+priv fn find(id: u64) -> Org needs { blood_tickets.database.Queries, blood_tickets.users.Me } fails { std.NotFound, blood_tickets.database.Failed } {
     blood_tickets.database.first<Org>(sql"${yours()} where o.id = ${id}")? ?? fail std.NotFound {}
 }
 

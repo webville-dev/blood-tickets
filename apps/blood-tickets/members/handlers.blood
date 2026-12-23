@@ -1,6 +1,6 @@
 namespace blood_tickets.members
 
-pub layer Live: Api needs { blood_tickets.database.Queries, blood_tickets.orgs.Current } {
+pub layer Live: Api needs { blood_tickets.database.Queries, blood_tickets.users.Me, blood_tickets.orgs.Current } {
     fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member> fails { blood_tickets.database.Failed } {
         let where = sql.and_all([
             sql"m.org_id = ${blood_tickets.orgs.Current.id()}",
@@ -34,8 +34,8 @@ pub layer Live: Api needs { blood_tickets.database.Queries, blood_tickets.orgs.C
 }
 
 /// An admin could otherwise make themselves an owner.
-priv fn owners_only(org: u64) -> () needs { blood_tickets.database.Queries } fails { NotAnOwner, blood_tickets.database.Failed } {
-    if !has_owner(sql"org_id = ${org} and user_id = ${blood_tickets.users.current_id()}")? { fail NotAnOwner {} }
+priv fn owners_only(org: u64) -> () needs { blood_tickets.database.Queries, blood_tickets.users.Me } fails { NotAnOwner, blood_tickets.database.Failed } {
+    if !has_owner(sql"org_id = ${org} and user_id = ${blood_tickets.users.Me.id()}")? { fail NotAnOwner {} }
 }
 
 priv fn keep_an_owner(leaving: Member) -> () needs { blood_tickets.database.Queries } fails { LastOwner, blood_tickets.database.Failed } {

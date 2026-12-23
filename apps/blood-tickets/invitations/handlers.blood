@@ -16,7 +16,7 @@ pub layer Live: Api needs { blood_tickets.Services, blood_tickets.orgs.Current }
         // `send` replaces the token and when it expires.
         let id = blood_tickets.database.add(sql"
             insert into invitations (org_id, invited_by, email, role, token_hash, expires_at, created_at)
-            values (${org}, ${blood_tickets.users.current_id()}, ${new.email}, ${blood_tickets.database.name_of(new.role)}, '', ${now}, ${now})
+            values (${org}, ${blood_tickets.users.Me.id()}, ${new.email}, ${blood_tickets.database.name_of(new.role)}, '', ${now}, ${now})
             returning id
         ")?
         send(id)?
@@ -44,8 +44,8 @@ pub fn preview(move input: validate.Input<Token>) -> Preview needs { blood_ticke
     }
 }
 
-pub fn accept(move input: validate.Input<Token>) -> blood_tickets.members.Member needs { blood_tickets.database.Queries, std.sys.Clock } fails {
-    Expired, ForSomeoneElse, blood_tickets.users.SignedOut, http.Answered, blood_tickets.database.Failed,
+pub fn accept(move input: validate.Input<Token>) -> blood_tickets.members.Member needs { blood_tickets.database.Queries, blood_tickets.users.Me, std.sys.Clock } fails {
+    Expired, ForSomeoneElse, http.Answered, blood_tickets.database.Failed,
 } {
     let token = input.valid()?.token
     let me = blood_tickets.users.current()?

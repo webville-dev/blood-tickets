@@ -1,9 +1,9 @@
 namespace blood_tickets.users
 
-pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Random } {
-    fn get() -> User fails { SignedOut, blood_tickets.database.Failed } { current()? }
+pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Random, Me } {
+    fn get() -> User fails { blood_tickets.database.Failed } { current()? }
 
-    fn update(move input: validate.Input<Update>) -> User fails { SignedOut, http.Answered, blood_tickets.database.Failed } {
+    fn update(move input: validate.Input<Update>) -> User fails { http.Answered, blood_tickets.database.Failed } {
         let changes = input.valid()?
         let user = current()?
         if changes.name is .Set { value } { user.name = value.clone() }
@@ -14,10 +14,12 @@ pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Random } {
         user
     }
 
-    fn change_password(move input: validate.Input<ChangePassword>) -> () fails { SignedOut, http.Answered, blood_tickets.database.Failed } {
+    fn change_password(move input: validate.Input<ChangePassword>) -> () fails { http.Answered, blood_tickets.database.Failed } {
         let passwords = input.valid()?
-        let me = current()?.id
+        let me = Me.id()
         if !has_password(me, passwords.current_password)? { fail validate.reject("currentPassword", "isn't your password") }
         set_password(me, passwords.new_password)?
+        // Anyone else who is logged in with the old one is logged out.
+        let _ = blood_tickets.database.run(sql"delete from sessions where user_id = ${me} and token_hash <> ${Me.session()}")?
     }
 }

@@ -26,7 +26,7 @@ pub service Api {
     @http.body(input)
     @openapi.operation(id: "invitations.accept")
     fn accept_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.members.Member fails {
-        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, blood_tickets.users.SignedOut, http.Answered,
+        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, http.Answered,
         blood_tickets.database.Failed,
     }
 
@@ -76,7 +76,7 @@ pub layer Live: Api needs { Services } {
     }
 
     fn accept_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.members.Member fails {
-        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, blood_tickets.users.SignedOut, http.Answered,
+        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, http.Answered,
         blood_tickets.database.Failed,
     } {
         blood_tickets.invitations.accept(move input)?

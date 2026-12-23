@@ -5,10 +5,10 @@ pub layer Live: Api needs { blood_tickets.Services } {
         paging.read<Org>(yours(), sql"o.id")?
     }
 
-    fn create(move input: validate.Input<New>) -> Org fails { blood_tickets.users.SignedOut, http.Answered, blood_tickets.database.Failed } {
+    fn create(move input: validate.Input<New>) -> Org fails { http.Answered, blood_tickets.database.Failed } {
         let new = input.valid()?
         if taken(new.slug, .None)? { fail validate.reject("slug", "is already taken") }
-        let id = add(new.name, new.slug, blood_tickets.users.current()?.id)?
+        let id = add(new.name, new.slug, blood_tickets.users.Me.id())?
         find(id) ?? fail .Broken
     }
 
@@ -38,33 +38,18 @@ pub layer Live: Api needs { blood_tickets.Services } {
     }
 
     fn members(org: u64, mut r: http.At<blood_tickets.members.Api.Routes>) -> http.Response {
-        if refused(org) is .Some(answer) { return answer }
         provide { Scope(org), blood_tickets.members.Live } { blood_tickets.members.Api.handle(mut r) }
     }
 
     fn invitations(org: u64, mut r: http.At<blood_tickets.invitations.Api.Routes>) -> http.Response {
-        if refused(org) is .Some(answer) { return answer }
         provide { Scope(org), blood_tickets.invitations.Live } { blood_tickets.invitations.Api.handle(mut r) }
     }
 
     fn teams(org: u64, mut r: http.At<blood_tickets.teams.Api.Routes>) -> http.Response {
-        if refused(org) is .Some(answer) { return answer }
         provide { Scope(org), blood_tickets.teams.Live } { blood_tickets.teams.Api.handle(mut r) }
     }
 
     fn projects(org: u64, mut r: http.At<blood_tickets.projects.Api.Routes>) -> http.Response {
-        if refused(org) is .Some(answer) { return answer }
         provide { Scope(org), blood_tickets.projects.Live } { blood_tickets.projects.Api.handle(mut r) }
-    }
-}
-
-/// The answer to anything under an org that can't be reached.
-priv fn refused(org: u64) -> Option<http.Response> needs { blood_tickets.database.Queries } {
-    try {
-        let _ = find(org)?
-        .None
-    } catch {
-        std.NotFound { .. } => .Some(http.Response.status_problem(404)),
-        e => .Some(http.Response.status_problem(http.status_of(e))),
     }
 }

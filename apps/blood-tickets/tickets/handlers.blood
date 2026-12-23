@@ -1,7 +1,7 @@
 namespace blood_tickets.tickets
 
 pub layer Live: Api needs {
-    blood_tickets.database.Queries, std.sys.Clock, blood_tickets.projects.Current, blood_tickets.orgs.Current,
+    blood_tickets.database.Queries, blood_tickets.users.Me, std.sys.Clock, blood_tickets.projects.Current, blood_tickets.orgs.Current,
 } {
     fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Ticket> fails { blood_tickets.database.Failed } {
         filter.read(sql"t.project_id = ${blood_tickets.projects.Current.get().id}", paging)?
@@ -19,7 +19,7 @@ pub layer Live: Api needs {
             ) values (
                 ${project.id}, ${number}, ${new.title}, ${new.description},
                 ${blood_tickets.database.name_of(new.status)}, ${blood_tickets.database.name_of(new.priority)},
-                ${blood_tickets.users.current_id()}, ${new.assignee_id}, ${new.due_on}, ${now}, ${now}
+                ${blood_tickets.users.Me.id()}, ${new.assignee_id}, ${new.due_on}, ${now}, ${now}
             ) returning id
         ")?
         record(id, .Created)?

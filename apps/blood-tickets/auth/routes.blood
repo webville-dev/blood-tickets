@@ -28,5 +28,5 @@ pub service Api {
     fn verify_email(move input: validate.Input<VerifyEmail>) -> () fails { LinkExpired, http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/email/resend", status: 204, summary: "Email the verification link again")
-    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.users.SignedOut, blood_tickets.database.Failed }
+    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.database.Failed }
 }

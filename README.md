@@ -1,6 +1,6 @@
 # Blood tickets
 
-A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.19, to see how its HTTP routing works. What you send is saved in a SQLite file. No route checks your token or permissions yet, and emails are logged in place of being sent.
+A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.19, to see how its HTTP routing works. What you send is saved in a SQLite file. Emails are shown in the terminal in place of being sent.
 
 ```sh
 blood run blood_tickets.main -- seed     # once, to fill tickets.db with made-up data
@@ -8,7 +8,7 @@ blood run blood_tickets.main             # http://localhost:8080/api/docs
 blood check && blood lint && blood test
 ```
 
-You are always user 1. In the made-up data that is `tariro@example.com`, who owns org 1 and is a member of org 2. Everyone's password there is `correct horse battery`, and `invitation-token` opens the invitation to `kofi@example.com`. Delete `tickets.db` to start over.
+Log in as `tariro@example.com`, who owns org 1 and is a member of org 2, `sam@example.com`, an admin of org 1 who owns org 2, or `lena@example.com`, a member of org 1. Everyone's password is `correct horse battery`, and `invitation-token` opens the invitation to `kofi@example.com`. Delete `tickets.db` to start over.
 
 ## Layout
 
@@ -59,6 +59,20 @@ It is SQLite, through Blood's own `sql.sqlite`, which is written in Blood and ke
 
 **One request is answered at a time**, queries included. In a release build most take under a millisecond, checking a password takes 10 to 20 ms, and listing an org with 20,000 tickets takes 50 ms. Run one server for each database file.
 
+## Who may do what
+
+`server/guard.blood` checks each request before its handler runs, from what the route says about itself:
+
+- **A login**, unless the route says `public: true`. Send the token from `/api/auth/login` as `Authorization: Bearer <token>`. In the docs page, paste it under Authorize.
+- **Being in the org**, for everything under `/orgs/{org}`. To anyone else it answers 404.
+- **The permission** in the route's `@openapi.operation(permission: ..)`, which your role in that org must have. `GET /api/roles` lists what each role may do.
+
+Handlers check what depends on the data, such as whether a comment is yours. They ask `blood_tickets.users.Me` who is asking.
+
+A login lasts 30 days. Logging out ends it at once, changing your password ends your other ones, and choosing a new one by email ends them all.
+
+There is no limit on wrong passwords yet.
+
 ## The contract
 
 `/api/docs` is a page to read and try every route, and `/api/docs/openapi.json` is the document behind it, with names such as `teams.list`: the feature, then the function. What holds everywhere:
@@ -71,8 +85,8 @@ It is SQLite, through Blood's own `sql.sqlite`, which is written in Blood and ke
 | Status | When |
 |---|---|
 | 400 | A query value is wrong |
-| 401 | No login, or a wrong password |
-| 403 | You're in the org, but may not do this |
+| 401 | No login, one that ended, or a wrong password |
+| 403 | You're in the org, but your role or this row doesn't let you do this |
 | 404 | It doesn't exist, or it's in an org you aren't in |
 | 409 | It clashes with how things are now: the last owner, an archived project, a team that still has projects |
 | 410 | An emailed link or invitation no longer works |

@@ -11,6 +11,16 @@ priv fn start_session(user: u64) -> Session needs { blood_tickets.Services } fai
     Session { token, expires_at, user: blood_tickets.users.account(user)? }
 }
 
+@derive(Copy, sql.Row)
+priv struct Owner { user_id: u64 }
+
+/// Whose login a token is, unless it has ended.
+pub fn owner(token_hash: str) -> Option<u64> needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.first<Owner>(sql"
+        select user_id from sessions where token_hash = ${token_hash} and expires_at > ${blood_tickets.clock.now()}
+    ")?.map({ move found => found.user_id })
+}
+
 /// What a link in an email is for.
 @derive(Copy, std.Json)
 @std.Json(rename_all: "snake_case")

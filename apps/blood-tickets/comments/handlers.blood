@@ -1,7 +1,7 @@
 namespace blood_tickets.comments
 
 pub layer Live: Api needs {
-    blood_tickets.database.Queries, std.sys.Clock,
+    blood_tickets.database.Queries, blood_tickets.users.Me, std.sys.Clock,
     blood_tickets.tickets.Current, blood_tickets.projects.Current, blood_tickets.orgs.Current,
 } {
     fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Comment> fails { blood_tickets.database.Failed } {
@@ -14,7 +14,7 @@ pub layer Live: Api needs {
         let ticket = blood_tickets.tickets.Current.id()
         let id = blood_tickets.database.add(sql"
             insert into comments (ticket_id, author_id, body, created_at)
-            values (${ticket}, ${blood_tickets.users.current_id()}, ${written.body}, ${blood_tickets.clock.now()})
+            values (${ticket}, ${blood_tickets.users.Me.id()}, ${written.body}, ${blood_tickets.clock.now()})
             returning id
         ")?
         find(ticket, id) ?? fail .Broken
@@ -24,7 +24,7 @@ pub layer Live: Api needs {
         let written = input.valid()?
         let _ = blood_tickets.projects.Current.open()?
         let found = find(blood_tickets.tickets.Current.id(), comment)?
-        if found.author.id != blood_tickets.users.current_id() { fail NotAuthor {} }
+        if found.author.id != blood_tickets.users.Me.id() { fail NotAuthor {} }
         found.body = written.body.clone()
         found.edited_at = .Some(blood_tickets.clock.now())
         let _ = blood_tickets.database.run(sql"update comments set body = ${found.body}, edited_at = ${found.edited_at} where id = ${comment}")?
@@ -34,8 +34,7 @@ pub layer Live: Api needs {
     fn delete(comment: u64) -> () fails { std.NotFound, MayNotDelete, blood_tickets.projects.Archived, blood_tickets.database.Failed } {
         let _ = blood_tickets.projects.Current.open()?
         let found = find(blood_tickets.tickets.Current.id(), comment)?
-        let may = blood_tickets.members.permissions(blood_tickets.orgs.Current.id())?
-        if found.author.id != blood_tickets.users.current_id() && !may.contains(.CommentsDelete) { fail MayNotDelete {} }
+        if found.author.id != blood_tickets.users.Me.id() && !blood_tickets.members.may(blood_tickets.orgs.Current.id(), .CommentsDelete)? { fail MayNotDelete {} }
         let _ = blood_tickets.database.run(sql"delete from comments where id = ${comment}")?
     }
 }

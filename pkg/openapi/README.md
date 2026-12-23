@@ -87,7 +87,7 @@ Two routes or types with one name are a mistake, never `list_1`.
 | Login | `bearer: true`, and `public: true` on routes that don't need it |
 | Permission | `@openapi.operation(permission: "teams.create")`, which also adds a 403. `Api.description().permissions()` lists them all, so a test can check that they exist |
 
-Login and permissions are only described. Checking them is up to the app.
+Checking logins and permissions is up to the app. `openapi.access(Api.contract(), Api.description())` lists what each route says about both, so one check in front of the API can go by it.
 
 ## Not yet
 

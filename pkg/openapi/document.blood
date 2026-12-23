@@ -19,6 +19,29 @@ pub fn document(info: Info, contract: http.ApiContract, b: Builder) -> str {
     openapi.internal.render(info, contract, b)
 }
 
+/// Who may use one route.
+@derive(Eq, Show)
+pub struct Access {
+    pub method: http.Method,
+    /// Its whole path, as `http` matches it: `/api/teams/{team}`.
+    pub path: str,
+    pub is_public: bool,
+    /// From `@openapi.operation(permission: ..)`, or empty.
+    pub permission: str,
+}
+
+/// What every route says about who may use it, hidden ones too. Check requests against this, and
+/// the API can't let in anyone its document says it doesn't.
+pub fn access(contract: http.ApiContract, b: Builder) -> Vec<Access> {
+    let _ = sound(check(contract, b))
+    [
+        Access {
+            method: contract.endpoints[i].method, path: contract.endpoints[i].path.clone(),
+            is_public: contract.endpoints[i].is_public, permission: b.operations[i].permission.clone(),
+        } for i in 0..b.operations.len()
+    ]
+}
+
 /// Answers with a [[document]]. A client that sends back the `ETag` it got, as browsers do, gets an
 /// empty 304 until the document changes.
 pub fn answer(document: str, if_none_match: Option<str>) -> http.Response {

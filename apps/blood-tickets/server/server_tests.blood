@@ -5,7 +5,7 @@ namespace blood_tickets.server
 priv fn logged(method: http.Method, target: str) -> (Vec<log.OwnedRecord>, http.Response) needs { std.Log, std.sys.Clock, http.App } {
     let lines = log.Ring.Buffer.new(10)
     let response = provide { log.Ring(lines), Logged } {
-        http.call(method, target, "Authorization: Bearer secret-token\r\n", "{\"password\":\"secret-word\"}")
+        http.call(method, target, "${blood_tickets.as_user(1)}\r\nX-Note: secret-header\r\n", "{\"password\":\"secret-word\"}")
     }
     let all = lines.drain()
     lines.close()
@@ -22,7 +22,7 @@ priv fn fields(line: log.OwnedRecord) -> str {
 
 test "a request is logged when it starts and when it is answered, under the id it is answered with" {
     provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        blood_tickets.prepare()?
         let (lines, response) = logged(.Get, "/api/orgs/9/teams?page=1")
         assert lines.len() == 2
         assert lines[0].msg == "GET /api/orgs/9/teams" && lines[0].kind == .SpanBegin && lines[1].kind == .SpanEnd
@@ -34,16 +34,16 @@ test "a request is logged when it starts and when it is answered, under the id i
 
 test "nothing secret is logged" {
     provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        blood_tickets.prepare()?
         let (lines, _) = logged(.Post, "/api/auth/login?token=secret-value")
         assert lines.len() == 2
-        for l in lines { assert !"${l.msg} ${fields(l)}".contains("secret") }
+        for l in lines { assert !"${l.msg} ${fields(l)}".contains("secret") && !"${l.msg} ${fields(l)}".contains("token-1") }
     }
 }
 
 test "a path that doesn't exist is logged, and a health check isn't" {
     provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        blood_tickets.prepare()?
         let (lines, response) = logged(.Get, "/api/nothing")
         assert response.status == 404 && fields(lines[1]) == "status=404 route=none"
         let (none, health) = logged(.Get, "/api/health")

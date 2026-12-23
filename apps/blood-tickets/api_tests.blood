@@ -2,7 +2,7 @@
 namespace blood_tickets
 
 /// The whole API. Provide it with a database: `sql.sqlite.MemoryWith(blood_tickets.in_memory())`.
-pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, Outbox, blood_tickets.server.Whole }
+pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, Outbox, blood_tickets.server.Guarded }
 
 /// An empty database in memory, with the tables.
 pub fn in_memory() -> sql.sqlite.MemoryOptions { sql.sqlite.MemoryOptions { migrations: blood_tickets.database.migrations() } }
@@ -12,13 +12,27 @@ priv layer Outbox: blood_tickets.mail.Mail needs { std.Log } {
     fn send(_to: str, _subject: str, text: str) { std.Log.info(text) }
 }
 
-priv fn status(method: http.Method, path: str, body: str = "") -> u16 needs { http.App } {
-    http.call(method, "/api${path}", "", body).status
+/// The made-up data, with everyone in it logged in.
+pub fn prepare() needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.seed()?
+    for user in 1..4 {
+        let _ = blood_tickets.database.run(sql"
+            insert into sessions (token_hash, user_id, created_at, expires_at)
+            values (${blood_tickets.secrets.fingerprint("token-${user}")}, ${user}, ${blood_tickets.clock.now()}, ${blood_tickets.clock.after(blood_tickets.clock.DAY)})
+        ")?
+    }
+}
+
+/// Tariro is 1, Sam is 2 and Lena is 3.
+pub fn as_user(user: u64) -> str { "Authorization: Bearer token-${user}" }
+
+priv fn status(method: http.Method, path: str, body: str = "", user: u64 = 1) -> u16 needs { http.App } {
+    http.call(method, "/api${path}", as_user(user), body).status
 }
 
 test "one org's URL can't reach another org's things" {
     provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        prepare()?
         // Team 3, project 3 and ticket 4 exist, but in Globex (org 2).
         assert status(.Get, "/orgs/2/teams/3") == 200
         assert status(.Get, "/orgs/1/teams/3") == 404
@@ -37,7 +51,7 @@ test "one org's URL can't reach another org's things" {
 
 test "only an owner can make an owner, and an org always keeps one" {
     provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        prepare()?
         // You own Acme (org 1), but are only a member of Globex.
         assert status(.Patch, "/orgs/2/members/1", "{\"role\":\"OWNER\"}") == 403
         assert status(.Patch, "/orgs/1/members/1", "{\"role\":\"ADMIN\"}") == 409
@@ -51,7 +65,7 @@ test "only an owner can make an owner, and an org always keeps one" {
 
 test "other people's comments are theirs" {
     provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        prepare()?
         // Comment 2 is Sam's. Owning Acme lets you delete it, not reword it.
         assert status(.Patch, "/orgs/1/projects/1/tickets/1/comments/2", "{\"body\":\"No.\"}") == 403
         assert status(.Delete, "/orgs/1/projects/1/tickets/1/comments/2") == 204
@@ -61,7 +75,7 @@ test "other people's comments are theirs" {
 
 test "nothing in an archived project can change, but it can be read" {
     provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        prepare()?
         let ticket = "/orgs/1/projects/4/tickets/1"
         assert status(.Get, ticket) == 200
         assert status(.Patch, ticket, "{\"title\":\"New\"}") == 409
@@ -73,7 +87,7 @@ test "nothing in an archived project can change, but it can be read" {
 
 test "a new user brings an org or an invitation, never both" {
     provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        prepare()?
         let password = "\"password\":\"long enough to pass\""
         let ada = "\"name\":\"Ada\",\"email\":\"ada@example.com\",${password}"
         let kofi = "\"name\":\"Kofi\",\"email\":\"Kofi@example.com\",${password}"
@@ -98,7 +112,7 @@ test "a password is chosen again with the link from an email, once and within th
     let lines = log.Ring.Buffer.new(20)
     defer lines.close()
     provide { Testing, log.Ring(lines), sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
+        prepare()?
         assert log_in(blood_tickets.database.PASSWORD) == 200
         let reset = "{\"token\":\"${emailed(lines)?}\",\"password\":\"a different password\"}"
         assert status(.Post, "/auth/password/reset", reset) == 204
@@ -132,9 +146,9 @@ test "a server without its database says it isn't ready" {
 
 test "a page past the end is empty, and an oversized one is refused" {
     provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
-        blood_tickets.database.seed()?
-        assert http.call(.Get, "/api/orgs/1/teams?page=2&perPage=1").body is .Text(json) && json.contains("\"Mobile\"") && json.contains("\"total\":2")
-        assert http.call(.Get, "/api/orgs/1/teams?page=18446744073709551615").body == .Text("{\"items\":[],\"page\":18446744073709551615,\"perPage\":50,\"total\":2}")
+        prepare()?
+        assert http.call(.Get, "/api/orgs/1/teams?page=2&perPage=1", as_user(1)).body is .Text(json) && json.contains("\"Mobile\"") && json.contains("\"total\":2")
+        assert http.call(.Get, "/api/orgs/1/teams?page=18446744073709551615", as_user(1)).body == .Text("{\"items\":[],\"page\":18446744073709551615,\"perPage\":50,\"total\":2}")
         assert status(.Get, "/orgs/1/teams?perPage=101") == 400
     }
 }
