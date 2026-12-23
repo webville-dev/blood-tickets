@@ -1,0 +1,17 @@
+/// Your own account. Other people are reached through an org's members, so
+/// nobody can edit an account that also belongs to another org.
+namespace blood_tickets.users
+
+@derive(http.Api, openapi.Operations)
+pub service Api {
+    @http.get(path: "/", summary: "Show your account")
+    fn get() -> User
+
+    @http.patch(path: "/", summary: "Update your account")
+    @http.body(input)
+    fn update(move input: validate.Input<Update>) -> User fails { http.Answered }
+
+    @http.put(path: "/password", status: 204, summary: "Change your password")
+    @http.body(input)
+    fn change_password(move input: validate.Input<ChangePassword>) -> () fails { http.Answered }
+}

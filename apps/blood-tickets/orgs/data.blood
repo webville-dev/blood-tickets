@@ -1,0 +1,17 @@
+namespace blood_tickets.orgs
+
+priv fn all() -> Vec<Org> {
+    [
+        Org { id: 1, name: "Acme", slug: "acme", role: .Owner, created_at: blood_tickets.dummy.SEEDED },
+        Org { id: 2, name: "Globex", slug: "globex", role: .Member, created_at: blood_tickets.dummy.SEEDED },
+    ]
+}
+
+priv fn find(id: u64) -> Org fails { std.NotFound } {
+    all().find({ o => o.id == id }) ?? fail std.NotFound {}
+}
+
+priv fn exists(id: u64) -> bool { all().any({ o => o.id == id }) }
+
+/// Whether an org other than `except` has this slug.
+priv fn taken(slug: str, except: Option<u64>) -> bool { all().any({ o => o.slug == slug && except != Option.Some(o.id) }) }

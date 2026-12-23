@@ -1,0 +1,42 @@
+namespace blood_tickets.members
+
+pub layer Live: Api needs { blood_tickets.orgs.Current } {
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member> {
+        let org = blood_tickets.orgs.Current.id()
+        paging.of([m.clone() for m in all() if m.org_id == org && filter.matches(m)])
+    }
+
+    fn update(user: u64, move input: validate.Input<Update>) -> Member fails { std.NotFound, NotAnOwner, LastOwner, http.Answered } {
+        let changes = input.valid()?
+        let member = find(blood_tickets.orgs.Current.id(), user)?
+        if changes.role != member.role {
+            if changes.role == .Owner || member.role == .Owner { owners_only(member.org_id)? }
+            keep_an_owner(member)?
+        }
+        member.role = changes.role
+        member
+    }
+
+    fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner } {
+        let member = find(blood_tickets.orgs.Current.id(), user)?
+        if member.role == .Owner { owners_only(member.org_id)? }
+        keep_an_owner(member)?
+    }
+}
+
+priv fn Filter.matches(filter: Filter, m: Member) -> bool {
+    let role_fits = match filter.role { .Some(role) => m.role == role, .None => true }
+    let words_fit = match filter.q { .Some(q) => blood_tickets.dummy.found_in(q, m.user.name) || blood_tickets.dummy.found_in(q, m.email), .None => true }
+    role_fits && words_fit
+}
+
+/// An admin could otherwise make themselves an owner.
+priv fn owners_only(org: u64) -> () fails { NotAnOwner } {
+    let me = all().find({ m => m.org_id == org && m.user.id == blood_tickets.dummy.CURRENT_USER && m.role == .Owner })
+    if me.is_none() { fail NotAnOwner {} }
+}
+
+priv fn keep_an_owner(leaving: Member) -> () fails { LastOwner } {
+    if leaving.role != .Owner { return () }
+    if !all().any({ m => m.org_id == leaving.org_id && m.role == .Owner && m.user.id != leaving.user.id }) { fail LastOwner {} }
+}

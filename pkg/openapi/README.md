@@ -1,0 +1,85 @@
+# openapi
+
+An OpenAPI 3.1 document for a `@derive(http.Api)` service, written while the app compiles from the same types and routes that answer requests.
+
+Add it to `deps` in your `package.blood`, beside `http`:
+
+```blood
+Dep { name: "openapi", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+```
+
+```blood
+namespace app.teams
+
+@derive(std.Json, openapi.Schema)
+pub struct Team {
+    id: u64,
+    /// What people see in the sidebar.
+    name: str,
+}
+
+@derive(http.Api, openapi.Operations)
+pub service Api {
+    @http.get(path: "/", summary: "List teams")
+    fn list() -> Vec<Team>          // teams.list
+}
+```
+
+```blood
+namespace app
+
+@derive(http.Api, openapi.Operations)
+pub service Api {
+    @http.mount(path: "/teams")
+    @openapi.mount(from: app.teams.Api.operations)
+    fn teams(mut r: http.At<app.teams.Api.Routes>) -> http.Response
+}
+
+pub const SPEC: str = openapi.document(
+    openapi.Info { title: "App", version: "1.0.0", bearer: true }, Api.contract(), Api.description(),
+)
+
+test "every route is described once, under its own name" {
+    assert openapi.check(Api.contract(), Api.description()) == ""
+}
+```
+
+Keep the test: a mistake also stops the build, but the build only says `requires_violation`.
+
+## Names
+
+| | Usual | Change it with |
+|---|---|---|
+| Operation | `teams.list`, its feature and function | `@openapi.operation(id: "people.find")` |
+| First part, for a whole service | `teams`, its namespace | `@openapi.group(name: "people")` |
+| Generic type | `TicketPage` for `Page<Ticket>` | `@openapi.Schema(name: "List")`, which makes it `TicketList` |
+| Type | `TeamsNew` for `app.teams.New`; `Team` for `app.teams.Team`, which already says it | `@openapi.Schema(name: "NewTeam")` |
+
+Two routes or types with one name are a mistake, never `list_1`.
+
+## Where the rest comes from
+
+| In the document | Written as |
+|---|---|
+| Summary, description | `summary:` on the route, `///` on it, on types and on fields |
+| Path, query, header and cookie values | The function's parameters. An enum needs `@derive(openapi.Param)`, which also makes `http` spell it as JSON does |
+| A group of query values | One parameter, a struct with `@derive(http.Query, openapi.Params)`, and `@http.query_struct(filter)` on the route. Its defaults and comments are included |
+| Limits on those values | `@derive(openapi.Param)` on a struct with one refined field (`type Limit = u64 where self >= 1 && self <= 100`) |
+| Limits on body fields | Refined types, or [`validate`](../validate/README.md) |
+| Kind of text | `@openapi.Schema(format: "date-time")` on the field |
+| One of several objects | An enum that carries data, with `@std.Json(tag: "type")` |
+| Errors | The function's `fails`. Each error has `@derive(openapi.Error)`, `@openapi.Error(status: 409)`, and a comment saying what it means |
+| Login | `bearer: true`, and `public: true` on routes that don't need it |
+| Permission | `@openapi.operation(permission: "teams.create")`, which also adds a 403. `Api.description().permissions()` lists them all, so a test can check that they exist |
+
+Login and permissions are only described. Checking them is up to the app.
+
+## Not yet
+
+These stop the build: an enum that carries data without a `tag`, a variant whose data has no names, and `@std.Json` with `transparent` or `flatten`.
+
+`http` can't read a refined default written in place, so name it: `per_page: Size = USUAL`, with `const USUAL: Size = Size { value: 50 }`.
+
+An error is answered with its status and `http`'s usual title (`Conflict`). What its comment says is only in the document.
+
+These are described wrongly, because nothing here can see them: `@std.Json(raw)`, which is described as text, and a `flatten` whose inner struct has one field.

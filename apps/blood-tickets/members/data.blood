@@ -1,0 +1,27 @@
+namespace blood_tickets.members
+
+/// Lena is in Acme without being on any of its teams.
+priv fn all() -> Vec<Member> { [row(1, 1, .Owner), row(1, 2, .Admin), row(1, 3, .Member), row(2, 1, .Member)] }
+
+priv fn row(org: u64, user: u64, role: blood_tickets.access.Role) -> Member {
+    Member {
+        org_id: org, user: blood_tickets.users.person(user), email: blood_tickets.users.email_of(user), role,
+        joined_at: blood_tickets.dummy.SEEDED,
+    }
+}
+
+pub fn find(org: u64, user: u64) -> Member fails { std.NotFound } {
+    all().find({ m => m.org_id == org && m.user.id == user }) ?? fail std.NotFound {}
+}
+
+pub fn exists(org: u64, user: u64) -> bool { all().any({ m => m.org_id == org && m.user.id == user }) }
+
+pub fn has_email(org: u64, email: str) -> bool { all().any({ m => m.org_id == org && m.email == email }) }
+
+/// What you may do in an org. Nothing when you aren't in it.
+pub fn permissions(org: u64) -> Vec<blood_tickets.access.Permission> {
+    match all().find({ m => m.org_id == org && m.user.id == blood_tickets.dummy.CURRENT_USER }) {
+        .Some(me) => me.role.permissions(),
+        .None => [],
+    }
+}

@@ -1,0 +1,179 @@
+/// A small shop with what an API can hold: URL values with rules, headers, errors, text answers and
+/// types that contain themselves.
+namespace openapi.shop
+
+@derive(Copy, std.Json, openapi.Schema, openapi.Param)
+@std.Json(rename_all: "snake_case")
+enum Sort { Newest, BestSelling }
+
+type Limit = u64 where self >= 1 && self <= 100
+
+@derive(Copy, openapi.Param)
+struct PageSize { value: Limit }
+
+type Stars = u64 where self >= 1 && self <= 5
+
+/// Something for sale.
+@derive(std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+struct Product {
+    /// Out of five, from people who bought it.
+    average_stars: Stars,
+    /// Sold with it.
+    bundled_with: Vec<Product>,
+    sale_price: Option<u64>,
+    in_stock: bool = true,
+}
+
+/// Out of ink.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 503)
+struct NoPrinter {}
+
+@derive(Copy, openapi.Error)
+enum Refused {
+    /// Nothing is left.
+    @openapi.Error(status: 409) SoldOut,
+    @openapi.Error(status: 403) Banned,
+}
+
+@derive(std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+struct Page<T> { items: Vec<T>, per_page: u64 }
+
+/// Something that happened to an order.
+@derive(std.Json, openapi.Schema)
+@std.Json(tag: "type", rename_all: "camelCase")
+enum Event {
+    Placed,
+    /// It left the shop.
+    SentOut { @openapi.Schema(format: "date") on: str, courier: Option<str> },
+}
+
+priv const USUAL: PageSize = PageSize { value: 20 }
+
+@derive(http.Query, openapi.Params)
+struct Filter {
+    /// Newest first.
+    sort: Sort = Sort.Newest,
+    @http.Query(rename: "perPage") per_page: PageSize = USUAL,
+    tag: Vec<str>,
+}
+
+@derive(http.Api, openapi.Operations)
+@openapi.group(name: "products")
+service Api {
+    @http.get(path: "/products", public: true)
+    @http.headers(request_id: "X-Request-Id")
+    fn list(sort: Option<Sort>, limit: PageSize, tag: Vec<str>, request_id: Option<str>) -> Vec<Product>
+    /// Buys one.
+    @http.post(path: "/products/{product}/orders", status: 201)
+    fn buy(product: u64, input: Product) -> () fails { Refused }
+    @http.get(path: "/products/{product}/label")
+    fn label(product: u64) -> str
+    @http.get(path: "/events")
+    @http.query_struct(filter)
+    @openapi.operation(permission: "events.read")
+    fn events(filter: Filter) -> Page<Event> fails { NoPrinter }
+}
+
+layer Live: Api {
+    fn list(_sort: Option<Sort>, _limit: PageSize, _tag: Vec<str>, _request_id: Option<str>) -> Vec<Product> { [] }
+    fn buy(_product: u64, _input: Product) -> () fails { Refused } { fail .SoldOut }
+    fn label(_product: u64) -> str { "Tent" }
+    fn events(filter: Filter) -> Page<Event> fails { NoPrinter } { Page { items: [], per_page: filter.per_page.value } }
+}
+
+priv fn spec() -> str { openapi.document(openapi.Info { title: "Shop", version: "1", bearer: true }, Api.contract(), Api.description()) }
+
+/// The JSON under a path of keys.
+priv fn at(path: Vec<str>) -> str fails { std.json.Bad } {
+    let json = spec()
+    for key in path {
+        let inner = std.text.from_utf8(std.json.Cursor.new(json).field(key)?.raw()?.to_vec()) ?? ""
+        json = inner
+    }
+    json
+}
+
+test "a value in a URL is described the way http reads it" {
+    assert at(["paths", "/products", "get", "parameters"])? == "[{\"name\":\"sort\",\"in\":\"query\",\"required\":false,\"schema\":{\"$$ref\":\"#/components/schemas/ShopSort\"}},{\"name\":\"limit\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":1,\"maximum\":100}},{\"name\":\"tag\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},{\"name\":\"X-Request-Id\",\"in\":\"header\",\"required\":false,\"schema\":{\"type\":\"string\"}}]"
+    assert at(["components", "schemas", "ShopSort", "enum"])? == "[\"newest\",\"best_selling\"]"
+    provide { Live, Api.App } {
+        assert http.call(.Get, "/products?limit=100&sort=best_selling").status == 200
+        assert http.call(.Get, "/products?limit=101").status == 400
+        assert http.call(.Get, "/products?limit=1&sort=BestSelling").status == 400
+    }
+}
+
+test "a type is described by its JSON names, rules and comments, even inside itself" {
+    assert at(["components", "schemas", "ShopProduct"])? == "{\"type\":\"object\",\"description\":\"Something for sale.\",\"properties\":{\"averageStars\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":1,\"maximum\":5,\"description\":\"Out of five, from people who bought it.\"},\"bundledWith\":{\"type\":\"array\",\"items\":{\"$$ref\":\"#/components/schemas/ShopProduct\"},\"description\":\"Sold with it.\"},\"salePrice\":{\"type\":[\"integer\",\"null\"],\"format\":\"int64\",\"minimum\":0},\"inStock\":{\"type\":\"boolean\"}},\"required\":[\"averageStars\",\"bundledWith\"]}"
+}
+
+test "each status a route can answer with is listed" {
+    for status in ["201", "401", "403", "404", "409", "422"] {
+        assert at(["paths", "/products/{product}/orders", "post", "responses", status.clone(), "description"])? != ""
+    }
+    assert at(["paths", "/products/{product}/label", "get", "responses", "200", "content", "text/plain"])? != ""
+    assert at(["paths", "/products", "get", "security"])? == "[]"
+    assert at(["security"])? == "[{\"bearer\":[]}]"
+}
+
+test "a struct of query values is described one by one, with its defaults" {
+    assert at(["paths", "/events", "get", "parameters"])? == "[{\"name\":\"sort\",\"in\":\"query\",\"description\":\"Newest first.\",\"required\":false,\"schema\":{\"$$ref\":\"#/components/schemas/ShopSort\",\"default\":\"newest\"}},{\"name\":\"perPage\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":1,\"maximum\":100,\"default\":20}},{\"name\":\"tag\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}]"
+    provide { Live, Api.App } {
+        assert http.call(.Get, "/events?perPage=5").body == .Text("{\"items\":[],\"perPage\":5}")
+        assert http.call(.Get, "/events?perPage=101").status == 400
+    }
+}
+
+test "a generic type is named after what it holds" { assert at(["components", "schemas", "ShopEventPage"])? == "{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"$$ref\":\"#/components/schemas/ShopEvent\"}},\"perPage\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":0}},\"required\":[\"items\",\"perPage\"]}" }
+
+test "an enum that carries data is one of several objects, told apart by its tag" {
+    assert at(["components", "schemas", "ShopEvent"])? == "{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"type\":{\"const\":\"placed\"}},\"required\":[\"type\"]},{\"type\":\"object\",\"description\":\"It left the shop.\",\"properties\":{\"type\":{\"const\":\"sentOut\"},\"on\":{\"type\":\"string\",\"format\":\"date\"},\"courier\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"type\",\"on\"]}],\"description\":\"Something that happened to an order.\"}"
+}
+
+test "a route says which permission it needs and what its errors mean" {
+    assert at(["paths", "/events", "get", "security"])? == "[{\"bearer\":[\"events.read\"]}]"
+    assert at(["paths", "/events", "get", "responses", "403", "description"])? == "\"Needs the `events.read` permission.\""
+    assert at(["paths", "/products/{product}/orders", "post", "responses", "409", "description"])? == "\"Nothing is left.\""
+}
+
+@derive(Copy, std.Json, openapi.Schema)
+@openapi.Schema(name: "ShopProduct")
+struct Lookalike { id: u64 }
+
+@derive(http.Api, openapi.Operations)
+service Clashing {
+    @http.get(path: "/a")
+    fn a() -> Product
+    @http.get(path: "/b")
+    fn b() -> Lookalike
+}
+
+@derive(http.Api, openapi.Operations)
+service Repeating {
+    @http.get(path: "/a")
+    fn a() -> ()
+    @http.get(path: "/b")
+    @openapi.operation(id: "shop.a")
+    fn b() -> ()
+}
+
+@derive(std.Json, openapi.Schema)
+enum Untagged { Nothing, Something { size: u64 } }
+
+@derive(http.Api, openapi.Operations)
+service Untold {
+    @http.get(path: "/a")
+    fn a() -> Untagged
+}
+
+test "an enum that carries data without a tag is a mistake" {
+    assert openapi.check(Untold.contract(), Untold.description()) == "`openapi.shop.Untagged` carries data, so it needs `@std.Json(tag: \"type\")` for openapi to describe it"
+}
+
+test "two things with one name are a mistake, not a silent `_1`" {
+    assert openapi.check(Clashing.contract(), Clashing.description()) == "`openapi.shop.Product` and `openapi.shop.Lookalike` are both named `ShopProduct`; give one `@openapi.Schema(name: ...)`"
+    assert openapi.check(Repeating.contract(), Repeating.description()) == "two routes are named `shop.a`; give one `@openapi.operation(id: ...)`"
+}

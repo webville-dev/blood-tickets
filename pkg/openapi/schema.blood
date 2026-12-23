@@ -1,0 +1,192 @@
+namespace openapi
+
+/// What `@openapi.Schema(..)` takes.
+pub struct SchemaOptions {
+    /// On a type: its name in the document, instead of one made from its feature and type name.
+    pub name: str = "",
+    /// On a text field: what kind of text it is, such as `"date-time"`, `"date"` or `"uri"`.
+    pub format: str = "",
+}
+
+/// A type's JSON Schema. Derive it on what a body or response is made of; `@openapi.Schema(name:)`
+/// changes its name in the document. A generic type is named after what it holds: `Page<Ticket>` is
+/// `TicketPage`.
+@deriver(openapi.derive_schema, attrs: openapi.SchemaOptions, uses: [
+    std.json.encode,
+    openapi.internal.begin, openapi.internal.reference, openapi.internal.property,
+    openapi.internal.value, openapi.internal.finish_object, openapi.internal.finish_enum,
+    openapi.internal.variant, openapi.internal.finish_variants, openapi.internal.generic_name, openapi.internal.joined,
+])
+pub trait Schema {
+    /// A filled-in value, `depth` lists deep, for the JSON encoder to show its key names on.
+    fn sample(depth: u64) -> Self
+    /// Its schema: a reference when it is a named type, which this also adds to the document.
+    fn schema(mut b: Builder) -> str
+}
+
+impl Schema for bool { fn sample(_d: u64) -> bool { true } fn schema(mut _b: Builder) -> str { "{\"type\":\"boolean\"}" } }
+impl Schema for str { fn sample(_d: u64) -> str { "text" } fn schema(mut _b: Builder) -> str { "{\"type\":\"string\"}" } }
+impl Schema for f32 { fn sample(_d: u64) -> f32 { 1.0 } fn schema(mut _b: Builder) -> str { "{\"type\":\"number\",\"format\":\"float\"}" } }
+impl Schema for f64 { fn sample(_d: u64) -> f64 { 1.0 } fn schema(mut _b: Builder) -> str { "{\"type\":\"number\",\"format\":\"double\"}" } }
+impl Schema for i8 { fn sample(_d: u64) -> i8 { 1 } fn schema(mut _b: Builder) -> str { INT32 } }
+impl Schema for i16 { fn sample(_d: u64) -> i16 { 1 } fn schema(mut _b: Builder) -> str { INT32 } }
+impl Schema for i32 { fn sample(_d: u64) -> i32 { 1 } fn schema(mut _b: Builder) -> str { INT32 } }
+impl Schema for i64 { fn sample(_d: u64) -> i64 { 1 } fn schema(mut _b: Builder) -> str { "{\"type\":\"integer\",\"format\":\"int64\"}" } }
+impl Schema for u8 { fn sample(_d: u64) -> u8 { 1 } fn schema(mut _b: Builder) -> str { UINT32 } }
+impl Schema for u16 { fn sample(_d: u64) -> u16 { 1 } fn schema(mut _b: Builder) -> str { UINT32 } }
+impl Schema for u32 { fn sample(_d: u64) -> u32 { 1 } fn schema(mut _b: Builder) -> str { UINT64 } }
+impl Schema for u64 { fn sample(_d: u64) -> u64 { 1 } fn schema(mut _b: Builder) -> str { UINT64 } }
+
+priv const INT32: str = "{\"type\":\"integer\",\"format\":\"int32\"}"
+priv const UINT32: str = "{\"type\":\"integer\",\"format\":\"int32\",\"minimum\":0}"
+priv const UINT64: str = "{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":0}"
+
+impl<T: Schema> Schema for Vec<T> {
+    fn sample(depth: u64) -> Vec<T> { if depth == 0 { [] } else { [Schema.sample<T>(depth - 1)] } }
+    fn schema(mut b: Builder) -> str { "{\"type\":\"array\",\"items\":${Schema.schema<T>(mut b)}}" }
+}
+
+impl<T: Schema> Schema for Option<T> {
+    fn sample(depth: u64) -> Option<T> { if depth == 0 { .None } else { .Some(Schema.sample<T>(depth - 1)) } }
+    fn schema(mut b: Builder) -> str { openapi.internal.nullable(Schema.schema<T>(mut b)) }
+}
+
+impl<T: Schema> Schema for std.FieldPatch<T> {
+    fn sample(depth: u64) -> std.FieldPatch<T> { if depth == 0 { .Clear } else { .Set { value: Schema.sample<T>(depth - 1) } } }
+    fn schema(mut b: Builder) -> str { openapi.internal.nullable(Schema.schema<T>(mut b)) }
+}
+
+/// How many type parameters a type has, as far as its fields use them.
+priv fn generics_in(s: std.meta.Schema, ty: std.meta.Ty) -> u64 {
+    let most: u64 = 0
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Param { index } => { most = index.to_u64() + 1 },
+        std.meta.TyNode.Named { args, .. } => { for a in args { most = std.num.max(most, generics_in(s, a)) } },
+        _ => (),
+    }
+    most
+}
+
+@budget(max_steps: 4000000)
+pub fn derive_schema(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let encode = std.meta.declared_use(s, "std.json.encode")?
+    let begin = std.meta.declared_use(s, "openapi.internal.begin")?
+    let reference = std.meta.declared_use(s, "openapi.internal.reference")?
+    let property = std.meta.declared_use(s, "openapi.internal.property")?
+    let value = std.meta.declared_use(s, "openapi.internal.value")?
+    let finish_object = std.meta.declared_use(s, "openapi.internal.finish_object")?
+    let finish_enum = std.meta.declared_use(s, "openapi.internal.finish_enum")?
+
+    let info = std.meta.def_info(s, s.target)
+    let variant = std.meta.declared_use(s, "openapi.internal.variant")?
+    let finish_variants = std.meta.declared_use(s, "openapi.internal.finish_variants")?
+    let generic_name = std.meta.declared_use(s, "openapi.internal.generic_name")?
+    let joined = std.meta.declared_use(s, "openapi.internal.joined")?
+
+    let header = std.meta.def_attrs(s, s.target)
+    for a in header { if a.key != "name" { fail std.meta.Refused { field: "", reason: "@openapi.Schema(${a.key}: ..) goes on a field" } } }
+    let plain_name = std.meta.attr_str(header, "name", openapi.internal.component_name(info.path))?
+    let plain_path = info.path.clone()
+    let about = info.doc.clone()
+
+    let b = std.meta.builder(s)
+    let generics: u64 = 0
+    if info.shape is std.meta.DefShape.Struct { fields, .. } {
+        for f in fields { generics = std.num.max(generics, generics_in(s, f.ty)) }
+    }
+    // A generic type's JSON names don't depend on what it holds, so they are read with `bool`s in it.
+    let yes = std.meta.push_ty(mut b, std.meta.TyNode.Bool)
+    let me = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: s.target, args: [yes for _ in 0..generics] })
+    let text = std.meta.push_ty(mut b, std.meta.TyNode.Str)
+    let name = std.meta.local(mut b, "name")
+    let path = std.meta.local(mut b, "path")
+    let first = std.meta.param(mut b, 0)
+    let steps = std.meta.unit(mut b)
+    let sample = std.meta.unit(mut b)
+    match info.shape {
+        std.meta.DefShape.Struct { fields, .. } => {
+            let inits: Vec<std.meta.FieldInit> = []
+            for f in fields {
+                let field = f.name.clone()
+                let doc = f.doc.clone()
+                let has_default = !(f.default is std.meta.Default.Required)
+                for a in f.attrs { if a.key != "format" { fail std.meta.Refused { field, reason: "@openapi.Schema(${a.key}: ..) goes on a type" } } }
+                let format = std.meta.attr_str(f.attrs, "format", "")?
+                let extra = if format == "" { "" } else { "\"format\":\"${format}\"" }
+                if f.refined is .Some(r) {
+                    let base = r.base
+                    let rules = openapi.internal.keywords(r.rule)
+                    if rules == "" {
+                        fail std.meta.Refused { field, reason: "openapi can't read the rule of `${r.name}`, so it would be missing from the document; use comparisons joined with `&&`" }
+                    }
+                    let n = openapi.internal.sample_number(r.rule)
+                    let is_text = std.meta.ty_node(s, base) is std.meta.TyNode.Str
+                    inits.push(std.meta.FieldInit {
+                        name: field.clone(), value: if is_text { std.meta.str_lit(mut b, "x") } else { quote { $n } },
+                    })
+                    let required = !has_default
+                    steps = quote {
+                        $steps
+                        { let t: $(text) = $(s.trait_def).schema::<$(base)>(mut $first); $property(mut $first, $field, t, $doc, $required, $rules) }
+                    }
+                    continue
+                }
+                let ty = f.ty
+                let optional = std.meta.instance_item(s, ty, "std.Option") is .Some(_)
+                let required = !has_default && !optional
+                inits.push(std.meta.FieldInit { name: field.clone(), value: quote { $(s.trait_def).sample::<$(ty)>($first) } })
+                steps = quote {
+                    $steps
+                    { let t: $(text) = $(s.trait_def).schema::<$(ty)>(mut $first); $property(mut $first, $field, t, $doc, $required, $extra) }
+                }
+            }
+            let count = fields.len()
+            sample = std.meta.push_expr(mut b, std.meta.ExprNode.StructInit { ty: s.target, type_args: [], fields: inits })
+            steps = quote { $steps; $finish_object(mut $first, $path, $count, $encode::<$(me)>($(s.trait_def).sample::<$(me)>(1))) }
+        },
+        std.meta.DefShape.Enum { variants, .. } => {
+            let carries = variants.any({ v => v.fields.len() > 0 })
+            for v in variants {
+                if v.positional { fail std.meta.Refused { field: v.name.clone(), reason: "openapi.Schema needs names for what a variant holds: `Renamed { from: str }`" } }
+                let inits: Vec<std.meta.FieldInit> = []
+                for f in v.fields {
+                    let (field, doc, ty) = (f.name.clone(), f.doc.clone(), f.ty)
+                    let required = f.default is std.meta.Default.Required && std.meta.instance_item(s, ty, "std.Option") is .None
+                    let format = std.meta.attr_str(f.attrs, "format", "")?
+                    let extra = if format == "" { "" } else { "\"format\":\"${format}\"" }
+                    inits.push(std.meta.FieldInit { name: field.clone(), value: quote { $(s.trait_def).sample::<$(ty)>(1) } })
+                    steps = quote {
+                        $steps
+                        { let t: $(text) = $(s.trait_def).schema::<$(ty)>(mut $first); $property(mut $first, $field, t, $doc, $required, $extra) }
+                    }
+                }
+                let e = std.meta.push_expr(mut b, std.meta.ExprNode.EnumInit { ty: s.target, type_args: [], variant: v.name.clone(), fields: inits })
+                if v.name == variants[0].name { sample = e }
+                if carries {
+                    let (doc, count) = (v.doc.clone(), v.fields.len())
+                    steps = quote { $steps; $variant(mut $first, $path, $doc, $count, $encode::<$(me)>($e)) }
+                } else {
+                    steps = quote { $steps; $value(mut $first, $encode::<$(me)>($e)) }
+                }
+            }
+            let count = variants.len()
+            steps = if carries { quote { $steps; $finish_variants(mut $first, $path, $count) } } else { quote { $steps; $finish_enum(mut $first, $path, $count) } }
+        },
+        _ => fail std.meta.Refused { field: "", reason: "openapi.Schema needs a struct or an enum" },
+    }
+    let named = std.meta.str_lit(mut b, if generics == 0 { plain_name } else { std.meta.attr_str(header, "name", info.name)? })
+    for i in 0..generics {
+        let held = std.meta.push_ty(mut b, std.meta.TyNode.Param { index: (generics - 1 - i).to_u32() })
+        named = quote { $generic_name($(s.trait_def).schema::<$(held)>(mut $first), $named) }
+    }
+    // Two uses of one generic type are different types.
+    let whole = if generics == 0 { std.meta.str_lit(mut b, plain_path) } else { quote { $joined($plain_path, $name) } }
+    let with_path = std.meta.push_expr(mut b, std.meta.ExprNode.Let {
+        name: "path", ty: text, value: whole, body: quote { if $begin(mut $first, $name, $path, $about) { $steps }; $reference($name) },
+    })
+    let schema = std.meta.push_expr(mut b, std.meta.ExprNode.Let { name: "name", ty: text, value: named, body: with_path })
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "sample", overflow: .Default, body: sample },
+        std.meta.ImplFn { name: "schema", overflow: .Default, body: schema },
+    ])
+}

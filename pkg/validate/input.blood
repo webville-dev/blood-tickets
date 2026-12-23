@@ -1,0 +1,82 @@
+namespace validate
+
+/// A request body that hasn't been checked. [[Input.valid]] is the only way to the `T` inside, so a
+/// handler can't use it by accident:
+///
+///     fn create(move input: validate.Input<New>) -> Team fails { http.Answered } {
+///         let new = input.valid()?
+pub struct Input<T> { priv json: str }
+
+/// An input holding `value`, for calling a route through its typed client.
+pub fn Input.of<T: std.Json>(value: T) -> Input<T> { Input { json: std.json.encode(value) } }
+
+/// The 422 a rejected body is answered with.
+@derive(std.Json, openapi.Schema)
+@openapi.Schema(name: "ValidationProblem")
+pub struct Rejection { pub title: str, pub status: u16, pub errors: Vec<Problem> }
+
+impl<T: std.Json> std.Json for Input<T> {
+    fn to_json(x: Input<T>, mut out: [u8], mut at: u64) {
+        let bytes: [u8] = x.json
+        for b in bytes {
+            if at < out.len() { out[at] = b }
+            at += 1
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Input<T> fails { std.json.Bad } { std.Json.from_json_at<Input<T>>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Input<T> fails { std.json.Bad } {
+        Input { json: std.json.raw_value_at(bytes, mut at, depth)? }
+    }
+    fn absent() -> Input<T> fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, field: .None, expected: "a JSON value", found: .Missing }
+    }
+}
+
+/// The body with every rule passed, or a 422 that lists all the problems. Rules on the whole struct
+/// only run once each field is right.
+pub fn Input.valid<T: std.Json + Rules>(move i: Input<T>) -> T fails { http.Answered } {
+    let p = Problems {}
+    let value = try { std.json.decode<T>(i.json)? } catch {
+        std.json.Bad { field, expected, .. } => {
+            let body = std.json.Cursor.new(i.json)
+            if !validate.internal.is_object(body) {
+                p.add("", "must be an object")
+                fail rejected(move p)
+            }
+            Rules.inspect<T>(body, mut p)
+            // Something the rules can't see, such as an unknown key.
+            if p.list.len() == 0 { p.add(field ?? "", "must be ${validate.internal.friendly(expected)}") }
+            fail rejected(move p)
+        }
+    }
+    Rules.check<T>(value, mut p)
+    if p.list.len() == 0 { Rules.together<T>(value, mut p) }
+    if p.list.len() > 0 { fail rejected(move p) }
+    value
+}
+
+/// Answers with problems only the handler can find, such as a slug that is taken:
+///
+///     if taken(new.slug) { fail validate.reject("slug", "is already taken") }
+pub fn reject(field: str, message: str) -> http.Answered {
+    let p = Problems {}
+    p.add(field, message)
+    rejected(move p)
+}
+
+pub fn rejected(move p: Problems) -> http.Answered {
+    http.Answered {
+        answer: http.Response.problem_json(422, Rejection { title: "Some fields need fixing", status: 422, errors: p.list.clone() }),
+    }
+}
+
+impl<T: openapi.Schema + Rules> openapi.Schema for Input<T> {
+    fn sample(_depth: u64) -> Input<T> { Input { json: "null" } }
+    fn schema(mut b: openapi.Builder) -> str {
+        let body = openapi.Schema.schema<T>(mut b)
+        Rules.describe<T>(mut b)
+        let problem = openapi.Schema.schema<Rejection>(mut b)
+        b.rejects_with(problem)
+        body
+    }
+}

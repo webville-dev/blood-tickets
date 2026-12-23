@@ -1,0 +1,80 @@
+/// The root of the API: accounts and orgs are mounted here, and everything
+/// else is mounted under an org.
+namespace blood_tickets
+
+@derive(http.Api, openapi.Operations)
+@http.api(prefix: "/api", summary: "Tickets API")
+pub service Api {
+    @http.mount(path: "/auth")
+    @openapi.mount(from: blood_tickets.auth.Api.operations)
+    fn auth(mut r: http.At<blood_tickets.auth.Api.Routes>) -> http.Response
+
+    @http.mount(path: "/me")
+    @openapi.mount(from: blood_tickets.users.Api.operations)
+    fn me(mut r: http.At<blood_tickets.users.Api.Routes>) -> http.Response
+
+    @http.mount(path: "/orgs")
+    @openapi.mount(from: blood_tickets.orgs.Api.operations)
+    fn orgs(mut r: http.At<blood_tickets.orgs.Api.Routes>) -> http.Response
+
+    @http.post(path: "/invitations/preview", public: true, summary: "Show an invitation before accepting it")
+    @http.body(input)
+    @openapi.operation(id: "invitations.preview")
+    fn preview_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.invitations.Preview fails { blood_tickets.invitations.Expired, http.Answered }
+
+    @http.post(path: "/invitations/accept", summary: "Join an org you were invited to")
+    @http.body(input)
+    @openapi.operation(id: "invitations.accept")
+    fn accept_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.members.Member fails {
+        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, http.Answered,
+    }
+
+    @http.get(path: "/roles", public: true, summary: "List roles and their permissions")
+    @openapi.operation(id: "roles.list")
+    fn roles() -> Vec<blood_tickets.access.RoleDetail>
+
+    @http.get(path: "/permissions", public: true, summary: "List every permission")
+    @openapi.operation(id: "permissions.list")
+    fn permissions() -> Vec<blood_tickets.access.Permission>
+
+    @http.get(path: "/openapi.json", public: true, summary: "Describe every route")
+    @openapi.operation(id: "spec.get")
+    fn spec() -> http.Response
+}
+
+/// The API's description, written while the app compiles.
+pub const SPEC: str = openapi.document(
+    openapi.Info { title: "Tickets API", version: "0.1.0", bearer: true }, Api.contract(), Api.description(),
+)
+
+pub layer Live: Api {
+    fn auth(mut r: http.At<blood_tickets.auth.Api.Routes>) -> http.Response {
+        provide { blood_tickets.auth.Live } { blood_tickets.auth.Api.handle(mut r) }
+    }
+
+    fn me(mut r: http.At<blood_tickets.users.Api.Routes>) -> http.Response {
+        provide { blood_tickets.users.Live } { blood_tickets.users.Api.handle(mut r) }
+    }
+
+    fn orgs(mut r: http.At<blood_tickets.orgs.Api.Routes>) -> http.Response {
+        provide { blood_tickets.orgs.Live } { blood_tickets.orgs.Api.handle(mut r) }
+    }
+
+    fn preview_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.invitations.Preview fails { blood_tickets.invitations.Expired, http.Answered } {
+        blood_tickets.invitations.preview(move input)?
+    }
+
+    fn accept_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.members.Member fails {
+        blood_tickets.invitations.Expired, blood_tickets.invitations.ForSomeoneElse, http.Answered,
+    } {
+        blood_tickets.invitations.accept(move input)?
+    }
+
+    fn roles() -> Vec<blood_tickets.access.RoleDetail> { blood_tickets.access.RoleDetail.all() }
+
+    fn permissions() -> Vec<blood_tickets.access.Permission> { blood_tickets.access.Permission.all() }
+
+    fn spec() -> http.Response {
+        http.Response.text(200, SPEC.clone()).with_content_type("application/json")
+    }
+}

@@ -1,0 +1,10 @@
+/// `validate`: checks a request body against rules written on its fields, reports every problem at
+/// once, and puts the same rules in the `openapi` document (`namespace validate`).
+Package {
+    name: "validate"
+    src: "."
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "openapi", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

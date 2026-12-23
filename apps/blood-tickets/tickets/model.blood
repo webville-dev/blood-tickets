@@ -1,0 +1,94 @@
+namespace blood_tickets.tickets
+
+@derive(Copy, Eq, Show, std.Json, openapi.Schema, openapi.Param)
+@std.Json(rename_all: "snake_case")
+pub enum Status { Backlog, Todo, InProgress, InReview, Done, Cancelled }
+
+@derive(Copy, Eq, Show, std.Json, openapi.Schema, openapi.Param)
+@std.Json(rename_all: "snake_case")
+pub enum Priority { Low, Medium, High, Urgent }
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Ticket {
+    id: u64,
+    project_id: u64,
+    /// Its number in the project, which its URL ends with.
+    number: u32,
+    /// The project's key and the number, such as `API-12`.
+    key: str,
+    title: str,
+    description: Option<str>,
+    status: Status,
+    priority: Priority,
+    reporter: blood_tickets.users.Person,
+    assignee: Option<blood_tickets.users.Person>,
+    @openapi.Schema(format: "date") due_on: Option<str>,
+    @openapi.Schema(format: "date-time") created_at: str,
+    @openapi.Schema(format: "date-time") updated_at: str,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+@std.Json(rename_all: "camelCase")
+@validate.Rules(rename_all: "camelCase")
+pub struct New {
+    @validate.Rules(min_length: 1, max_length: 255) title: str,
+    @validate.Rules(max_length: 10000) description: Option<str>,
+    status: Status = Status.Backlog,
+    priority: Priority = Priority.Medium,
+    assignee_id: Option<u64>,
+    @openapi.Schema(format: "date") @validate.Rules(custom: blood_tickets.rules.day) due_on: Option<str>,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+@std.Json(rename_all: "camelCase")
+@validate.Rules(rename_all: "camelCase")
+pub struct Update {
+    @validate.Rules(not_null: true, min_length: 1, max_length: 255) title: std.FieldPatch<str> = .Unchanged,
+    @validate.Rules(max_length: 10000) description: std.FieldPatch<str> = .Unchanged,
+    @validate.Rules(not_null: true) status: std.FieldPatch<Status> = .Unchanged,
+    @validate.Rules(not_null: true) priority: std.FieldPatch<Priority> = .Unchanged,
+    assignee_id: std.FieldPatch<u64> = .Unchanged,
+    @openapi.Schema(format: "date") @validate.Rules(custom: blood_tickets.rules.day) due_on: std.FieldPatch<str> = .Unchanged,
+}
+
+@derive(http.Query, openapi.Params)
+pub struct Filter {
+    /// Words in the title or description.
+    q: Option<str>,
+    /// Repeat it for tickets with any of several statuses.
+    status: Vec<Status>,
+    /// Repeat it for tickets with any of several priorities.
+    priority: Vec<Priority>,
+    /// A person's ID.
+    assignee: Option<u64>,
+    /// Only tickets nobody is assigned to.
+    unassigned: bool = false,
+    sort: Sort = Sort.Newest,
+}
+
+@derive(Copy, Eq, std.Json, openapi.Schema, openapi.Param)
+@std.Json(rename_all: "snake_case")
+pub enum Sort { Newest, Oldest, RecentlyUpdated, DueSoonest, MostUrgent }
+
+/// One thing someone did to a ticket.
+@derive(Eq, Show, std.Json, openapi.Schema)
+pub struct Event {
+    id: u64,
+    by: blood_tickets.users.Person,
+    @openapi.Schema(format: "date-time") at: str,
+    change: Change,
+}
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum Change {
+    Created,
+    TitleChanged { from: str, to: str },
+    /// The text isn't kept, because it can be long.
+    DescriptionChanged,
+    StatusChanged { from: Status, to: Status },
+    PriorityChanged { from: Priority, to: Priority },
+    AssigneeChanged { from: Option<blood_tickets.users.Person>, to: Option<blood_tickets.users.Person> },
+    DueOnChanged { @openapi.Schema(format: "date") from: Option<str>, @openapi.Schema(format: "date") to: Option<str> },
+}

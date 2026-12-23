@@ -1,0 +1,29 @@
+namespace validate
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@openapi.Schema(name: "FieldProblem")
+pub struct Problem {
+    /// Where it is in the body, such as `title` or `items.2.quantity`.
+    pub field: str,
+    pub message: str,
+}
+
+/// Everything wrong with one body so far.
+pub struct Problems {
+    pub list: Vec<Problem> = [],
+    /// The path in front of each field while a nested value is checked.
+    priv within: str = "",
+}
+
+pub fn Problems.add(mut p: Problems, field: str, message: str) {
+    p.list.push(Problem { field: "${p.within}${field}", message: message.clone() })
+}
+
+/// Puts `name.` in front of the fields added until [[Problems.leave]] is given what this returns.
+pub fn Problems.enter(mut p: Problems, name: str) -> u64 {
+    let depth = p.within.len()
+    p.within.push("${name}.")
+    depth
+}
+
+pub fn Problems.leave(mut p: Problems, depth: u64) { p.within = p.within[0..depth].clone() }

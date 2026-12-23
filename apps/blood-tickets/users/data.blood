@@ -1,0 +1,28 @@
+namespace blood_tickets.users
+
+priv fn all() -> Vec<User> {
+    [row(1, "tariro@example.com", "Tariro Moyo"), row(2, "sam@example.com", "Sam Okafor"), row(3, "lena@example.com", "Lena Fischer")]
+}
+
+priv fn row(id: u64, email: str, name: str) -> User {
+    User {
+        id, email: email.clone(), email_verified: true, name: name.clone(), avatar_url: .None,
+        created_at: blood_tickets.dummy.SEEDED,
+    }
+}
+
+/// Whoever is asking.
+pub fn current() -> User { find(blood_tickets.dummy.CURRENT_USER) }
+
+/// The made-up rows only name users who exist.
+priv fn find(id: u64) -> User { all().find({ u => u.id == id }) ?? row(id, "gone@example.com", "Deleted user") }
+
+pub fn person(id: u64) -> Person { find(id).as_person() }
+
+pub fn User.as_person(user: User) -> Person {
+    Person { id: user.id, name: user.name.clone(), avatar_url: user.avatar_url.clone() }
+}
+
+pub fn email_of(id: u64) -> str { find(id).email.clone() }
+
+pub fn has_email(email: str) -> bool { all().any({ u => u.email == email }) }

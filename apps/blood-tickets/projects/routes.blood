@@ -1,0 +1,42 @@
+/// Projects in one org, each owned by one of its teams. Tickets are mounted
+/// under a project, and see which one through `blood_tickets.projects.Current`.
+namespace blood_tickets.projects
+
+@derive(http.Api, openapi.Operations)
+pub service Api {
+    @http.get(path: "/", summary: "List projects")
+    @http.query_struct(filter, paging)
+    @openapi.operation(permission: "projects.read")
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Project>
+
+    @http.post(path: "/", status: 201, summary: "Create a project")
+    @http.body(input)
+    @openapi.operation(permission: "projects.create")
+    fn create(move input: validate.Input<New>) -> Project fails { http.Answered }
+
+    @http.get(path: "/{project}", summary: "Show a project")
+    @openapi.operation(permission: "projects.read")
+    fn get(project: u64) -> Project fails { std.NotFound }
+
+    @http.patch(path: "/{project}", summary: "Update a project")
+    @http.body(input)
+    @openapi.operation(permission: "projects.update")
+    fn update(project: u64, move input: validate.Input<Update>) -> Project fails { std.NotFound, http.Answered }
+
+    /// Archived projects are left out of lists and searches, and nothing in them can change.
+    @http.post(path: "/{project}/archive", summary: "Archive a project")
+    @openapi.operation(permission: "projects.update")
+    fn archive(project: u64) -> Project fails { std.NotFound }
+
+    @http.post(path: "/{project}/unarchive", summary: "Bring back an archived project")
+    @openapi.operation(permission: "projects.update")
+    fn unarchive(project: u64) -> Project fails { std.NotFound }
+
+    @http.delete(path: "/{project}", summary: "Delete a project")
+    @openapi.operation(permission: "projects.delete")
+    fn delete(project: u64) -> () fails { std.NotFound }
+
+    @http.mount(path: "/{project}/tickets")
+    @openapi.mount(from: blood_tickets.tickets.Api.operations)
+    fn tickets(project: u64, mut r: http.At<blood_tickets.tickets.Api.Routes>) -> http.Response
+}

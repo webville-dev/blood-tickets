@@ -1,0 +1,32 @@
+namespace blood_tickets.projects
+
+priv fn all() -> Vec<Project> {
+    [
+        Project {
+            id: 1, org_id: 1, team_id: 1, key: "API", name: "Public API",
+            description: .Some("The API customers build on"), archived_at: .None,
+            created_at: blood_tickets.dummy.SEEDED,
+        },
+        Project {
+            id: 2, org_id: 1, team_id: 2, key: "APP", name: "Mobile app",
+            description: .None, archived_at: .None, created_at: blood_tickets.dummy.SEEDED,
+        },
+        Project {
+            id: 4, org_id: 1, team_id: 1, key: "OLD", name: "Old website",
+            description: .None, archived_at: .Some(blood_tickets.dummy.SEEDED), created_at: blood_tickets.dummy.SEEDED,
+        },
+        Project {
+            id: 3, org_id: 2, team_id: 3, key: "LAB", name: "Lab notes",
+            description: .None, archived_at: .None, created_at: blood_tickets.dummy.SEEDED,
+        },
+    ]
+}
+
+priv fn find(org: u64, id: u64) -> Project fails { std.NotFound } {
+    all().find({ p => p.id == id && p.org_id == org }) ?? fail std.NotFound {}
+}
+
+/// The IDs of an org's projects that aren't archived.
+pub fn open_in(org: u64) -> Vec<u64> { [p.id for p in all() if p.org_id == org && p.archived_at.is_none()] }
+
+pub fn any_of_team(team: u64) -> bool { all().any({ p => p.team_id == team }) }

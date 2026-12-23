@@ -1,0 +1,10 @@
+namespace blood_tickets.orgs
+
+/// The org named in the URL.
+pub service Current {
+    fn id() -> u64
+}
+
+pub layer Scope(id: u64): Current {
+    fn id() -> u64 { id }
+}

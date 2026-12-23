@@ -1,0 +1,66 @@
+namespace blood_tickets.tickets
+
+priv fn all() -> Vec<Ticket> {
+    [
+        Ticket {
+            description: .Some("100 requests a minute per key"), assignee: .Some(blood_tickets.users.person(2)), due_on: .Some("2027-01-15"),
+            updated_at: "2026-12-03T09:00:00Z",
+            ..row(1, 1, "API", 1, "Add rate limits", .InProgress, .High, 1)
+        },
+        row(2, 1, "API", 2, "Document errors", .Todo, .Medium, 3),
+        Ticket { assignee: .Some(blood_tickets.users.person(2)), ..row(3, 2, "APP", 1, "Fix the login crash", .InReview, .Urgent, 2) },
+        Ticket { assignee: .Some(blood_tickets.users.person(1)), ..row(4, 3, "LAB", 1, "Order new sensors", .Backlog, .Low, 1) },
+        row(5, 4, "OLD", 1, "Move the blog", .Done, .Low, 1),
+    ]
+}
+
+priv fn row(id: u64, project: u64, key: str, number: u32, title: str, status: Status, priority: Priority, reporter: u64) -> Ticket {
+    Ticket {
+        id, project_id: project, number, key: "${key}-${number}", title: title.clone(), description: .None, status, priority,
+        reporter: blood_tickets.users.person(reporter), assignee: .None, due_on: .None,
+        created_at: blood_tickets.dummy.SEEDED, updated_at: blood_tickets.dummy.SEEDED,
+    }
+}
+
+priv fn find(project: u64, number: u32) -> Ticket fails { std.NotFound } {
+    all().find({ t => t.number == number && t.project_id == project }) ?? fail std.NotFound {}
+}
+
+/// The tickets of these projects that match, in the order asked for.
+pub fn Filter.apply(filter: Filter, projects: Vec<u64>) -> Vec<Ticket> {
+    let found = [t.clone() for t in all() if projects.contains(t.project_id) && filter.matches(t)]
+    match filter.sort {
+        .Oldest => (),
+        .Newest => found.reverse(),
+        .RecentlyUpdated => found.sort_by({ a, b => std.Ord.cmp(b.updated_at, a.updated_at) }),
+        // Tickets without a date come last.
+        .DueSoonest => found.sort_by({ a, b => std.Ord.cmp(a.due_on ?? "~", b.due_on ?? "~") }),
+        .MostUrgent => found.sort_by({ a, b => std.Ord.cmp(b.priority.rank(), a.priority.rank()) }),
+    }
+    found
+}
+
+priv fn Filter.matches(filter: Filter, t: Ticket) -> bool {
+    let words_fit = match filter.q {
+        .Some(q) => blood_tickets.dummy.found_in(q, t.title) || blood_tickets.dummy.found_in(q, t.description ?? ""),
+        .None => true,
+    }
+    let person_fits = match filter.assignee { .Some(id) => t.assignee is .Some(who) && who.id == id, .None => true }
+    words_fit && person_fits
+        && (filter.status.len() == 0 || filter.status.contains(t.status))
+        && (filter.priority.len() == 0 || filter.priority.contains(t.priority))
+        && (!filter.unassigned || t.assignee.is_none())
+}
+
+priv fn Priority.rank(p: Priority) -> u64 { match p { .Low => 0, .Medium => 1, .High => 2, .Urgent => 3 } }
+
+/// Only the first ticket has been touched since it was created.
+priv fn events(ticket: Ticket) -> Vec<Event> {
+    let out: Vec<Event> = []
+    if ticket.id == 1 {
+        out.push(Event { id: 3, by: blood_tickets.users.person(2), at: "2026-12-03T09:00:00Z", change: .StatusChanged { from: .Todo, to: .InProgress } })
+        out.push(Event { id: 2, by: blood_tickets.users.person(1), at: "2026-12-02T09:00:00Z", change: .AssigneeChanged { from: .None, to: ticket.assignee.clone() } })
+    }
+    out.push(Event { id: 1, by: ticket.reporter.clone(), at: ticket.created_at.clone(), change: .Created })
+    out
+}

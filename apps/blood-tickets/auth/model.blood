@@ -1,0 +1,63 @@
+namespace blood_tickets.auth
+
+/// Creates an org that the new user owns, or joins the one they were invited to.
+@derive(std.Json, openapi.Schema, validate.Rules)
+@std.Json(rename_all: "camelCase")
+@validate.Rules(rename_all: "camelCase", together: org_or_invitation)
+pub struct SignUp {
+    @validate.Rules(min_length: 1, max_length: 100) name: str,
+    @validate.Rules(email: true, max_length: 254) email: str,
+    @validate.Rules(min_length: 12, max_length: 200) password: str,
+    /// The org to create. Leave it out when you have an invitation.
+    @validate.Rules(min_length: 1, max_length: 100) org_name: Option<str>,
+    /// From the link in the invitation email.
+    @validate.Rules(min_length: 1) invitation_token: Option<str>,
+}
+
+priv fn org_or_invitation(x: SignUp, mut p: validate.Problems) {
+    if x.org_name.is_none() && x.invitation_token.is_none() { p.add("orgName", "is required without an invitation") }
+    if x.org_name.is_some() && x.invitation_token.is_some() { p.add("orgName", "can't be sent with an invitation") }
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct Login { email: str, password: str }
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Session {
+    /// Send it as `Authorization: Bearer <token>`.
+    token: str,
+    @openapi.Schema(format: "date-time") expires_at: str,
+    user: blood_tickets.users.User,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct ForgotPassword { @validate.Rules(email: true, max_length: 254) email: str }
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct ResetPassword {
+    /// From the link in the email.
+    @validate.Rules(min_length: 1) token: str,
+    @validate.Rules(min_length: 12, max_length: 200) password: str,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct VerifyEmail {
+    /// From the link in the email.
+    @validate.Rules(min_length: 1) token: str,
+}
+
+/// The email or password is wrong.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 401)
+pub struct WrongLogin {}
+
+/// The link was already used, or is too old.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 410)
+pub struct LinkExpired {}
+
+/// The email address is already verified.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 409)
+pub struct AlreadyVerified {}

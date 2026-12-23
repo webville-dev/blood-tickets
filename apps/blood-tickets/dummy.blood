@@ -1,0 +1,19 @@
+/// What the dummy handlers use in place of a login, a database and a clock.
+/// Each feature's `data.blood` holds its made-up rows. Lookups there take the
+/// parent's ID too, so one org's URL can't reach something in another.
+namespace blood_tickets.dummy
+
+/// Whoever is asking, until there is a login.
+pub const CURRENT_USER: u64 = 1
+pub const PASSWORD: str = "correct horse battery"
+/// The one that works from a password or verification email, and from an invitation.
+pub const EMAIL_TOKEN: str = "email-token"
+pub const INVITATION_TOKEN: str = "invitation-token"
+/// The ID given to anything created.
+pub const NEW_ID: u64 = 100
+pub const NOW: str = "2026-12-23T09:00:00Z"
+/// When the made-up rows were created.
+pub const SEEDED: str = "2026-12-01T09:00:00Z"
+
+/// Whether `text` contains `words`, ignoring case.
+pub fn found_in(words: str, text: str) -> bool { std.text.lower(text).contains(std.text.lower(words)) }

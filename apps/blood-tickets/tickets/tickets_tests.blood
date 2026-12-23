@@ -1,0 +1,40 @@
+namespace blood_tickets.tickets
+
+priv fn patched(body: str) -> Ticket fails { std.NotFound, std.json.Bad } {
+    provide { blood_tickets.Live, blood_tickets.Api.App } {
+        let answer = http.call(.Patch, "/api/orgs/1/projects/1/tickets/1", "", body)
+        let http.Body.Text(json) = answer.body else { fail std.NotFound {} }
+        std.json.decode<Ticket>(json)?
+    }
+}
+
+/// The keys of the tickets a search finds, in order.
+priv fn found(query: str) -> Vec<str> fails { std.NotFound, std.json.Bad } {
+    provide { blood_tickets.Live, blood_tickets.Api.App } {
+        let http.Body.Text(json) = http.call(.Get, "/api/orgs/1/tickets?${query}").body else { fail std.NotFound {} }
+        [t.key.clone() for t in std.json.decode<blood_tickets.paging.Page<Ticket>>(json)?.items]
+    }
+}
+
+test "a ticket moves on without losing its other fields" {
+    let ticket = patched("{\"status\":\"done\"}")?
+    assert ticket.status == Status.Done && ticket.title == "Add rate limits"
+    assert ticket.assignee == .Some(blood_tickets.users.person(2)) && ticket.due_on == .Some("2027-01-15")
+}
+
+test "null clears a field" {
+    let ticket = patched("{\"assigneeId\":null,\"dueOn\":null}")?
+    assert ticket.assignee == .None && ticket.due_on == .None
+    assert ticket.description == .Some("100 requests a minute per key")
+}
+
+test "a search covers the org's open projects, and nothing in another org" {
+    assert found("")? == ["APP-1", "API-2", "API-1"]
+    assert found("sort=most_urgent")? == ["APP-1", "API-1", "API-2"]
+    assert found("sort=due_soonest&perPage=1")? == ["API-1"]
+    assert found("status=todo&status=in_review")? == ["APP-1", "API-2"]
+    assert found("project=1&q=LIMITS")? == ["API-1"]
+    // Project 3 is Globex's, and project 4 is archived.
+    assert found("project=3&project=4")? == []
+    assert found("unassigned=true")? == ["API-2"]
+}

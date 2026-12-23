@@ -1,0 +1,22 @@
+namespace blood_tickets.invitations
+
+priv const IN_A_WEEK: str = "2026-12-30T09:00:00Z"
+
+priv fn all() -> Vec<Invitation> {
+    [
+        Invitation {
+            id: 1, org_id: 1, invited_by: blood_tickets.users.person(1), email: "kofi@example.com", role: .Member,
+            expires_at: "2026-12-28T09:00:00Z", created_at: blood_tickets.dummy.SEEDED,
+        },
+    ]
+}
+
+priv fn find(org: u64, id: u64) -> Invitation fails { std.NotFound } {
+    all().find({ i => i.id == id && i.org_id == org }) ?? fail std.NotFound {}
+}
+
+/// The invitation a token opens.
+priv fn opened(token: str) -> Invitation fails { Expired } {
+    if token != blood_tickets.dummy.INVITATION_TOKEN { fail Expired {} }
+    all()[0].clone()
+}

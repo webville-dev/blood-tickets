@@ -1,0 +1,48 @@
+namespace blood_tickets.projects
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Project {
+    id: u64,
+    org_id: u64,
+    team_id: u64,
+    /// The letters in front of its ticket numbers: `API` in API-12.
+    key: str,
+    name: str,
+    description: Option<str>,
+    @openapi.Schema(format: "date-time") archived_at: Option<str>,
+    @openapi.Schema(format: "date-time") created_at: str,
+}
+
+/// The key can't be changed later, because people link to tickets by it.
+@derive(std.Json, openapi.Schema, validate.Rules)
+@std.Json(rename_all: "camelCase")
+@validate.Rules(rename_all: "camelCase")
+pub struct New {
+    team_id: u64,
+    @validate.Rules(custom: blood_tickets.rules.project_key, min_length: 2, max_length: 10) key: str,
+    @validate.Rules(min_length: 1, max_length: 100) name: str,
+    @validate.Rules(max_length: 10000) description: Option<str>,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+@std.Json(rename_all: "camelCase")
+@validate.Rules(rename_all: "camelCase")
+pub struct Update {
+    @validate.Rules(not_null: true) team_id: std.FieldPatch<u64> = .Unchanged,
+    @validate.Rules(not_null: true, min_length: 1, max_length: 100) name: std.FieldPatch<str> = .Unchanged,
+    @validate.Rules(max_length: 10000) description: std.FieldPatch<str> = .Unchanged,
+}
+
+@derive(Copy, http.Query, openapi.Params)
+pub struct Filter {
+    /// A team's ID.
+    team: Option<u64>,
+    /// Lists archived projects instead of the others.
+    archived: bool = false,
+}
+
+/// The project is archived, so nothing in it can change.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 409)
+pub struct Archived {}

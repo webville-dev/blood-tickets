@@ -1,0 +1,10 @@
+namespace blood_tickets
+
+const PORT: u16 = 8080
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Live, Api.App } {
+        std.sys.Stdio.eprintln("http://localhost:${PORT}/api/orgs")
+        http.serve(PORT)?
+    }
+}

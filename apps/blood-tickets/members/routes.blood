@@ -1,0 +1,19 @@
+/// Who is in one org, and their role there.
+namespace blood_tickets.members
+
+@derive(http.Api, openapi.Operations)
+pub service Api {
+    @http.get(path: "/", summary: "List members")
+    @http.query_struct(filter, paging)
+    @openapi.operation(permission: "members.read")
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member>
+
+    @http.patch(path: "/{user}", summary: "Change a member's role")
+    @http.body(input)
+    @openapi.operation(permission: "members.update")
+    fn update(user: u64, move input: validate.Input<Update>) -> Member fails { std.NotFound, NotAnOwner, LastOwner, http.Answered }
+
+    @http.delete(path: "/{user}", summary: "Remove a member")
+    @openapi.operation(permission: "members.remove")
+    fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner }
+}

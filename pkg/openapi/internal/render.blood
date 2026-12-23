@@ -1,0 +1,157 @@
+/// Joins what `http` knows (method, path, status, where inputs come from) with what the derives
+/// found (names, types, comments). [[openapi.check]] made sure both list the same routes in order.
+namespace openapi.internal
+
+priv const PROBLEM: str = "{\"$$ref\":\"#/components/schemas/ProblemDetails\"}"
+priv const PROBLEM_COMPONENT: str = "\"ProblemDetails\":{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"status\":{\"type\":\"integer\"},\"detail\":{\"type\":\"string\"},\"instance\":{\"type\":\"string\"}}}"
+
+pub fn render(info: openapi.Info, contract: http.ApiContract, b: openapi.Builder) -> str {
+    let out = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":${quoted(info.title)},\"version\":${quoted(info.version)}},\"paths\":{"
+    let paths: Vec<str> = []
+    for e in contract.endpoints { if !paths.contains(e.path) { paths.push(e.path.clone()) } }
+    for p in 0..paths.len() {
+        if p > 0 { out.push(",") }
+        out.push("${quoted(paths[p])}:{")
+        let first = true
+        for i in 0..contract.endpoints.len() {
+            if contract.endpoints[i].path != paths[p] { continue }
+            if !first { out.push(",") }
+            first = false
+            out.push(operation_json(contract.endpoints[i], b.operations[i], info.bearer))
+        }
+        out.push("}")
+    }
+    out.push("}")
+    if info.bearer { out.push(",\"security\":[{\"bearer\":[]}]") }
+    out.push(",\"components\":{")
+    if info.bearer { out.push("\"securitySchemes\":{\"bearer\":{\"type\":\"http\",\"scheme\":\"bearer\"}},") }
+    out.push("\"schemas\":{")
+    for c in b.components { out.push("${component_json(c)},") }
+    out.push("${PROBLEM_COMPONENT}}}}")
+    out
+}
+
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+priv fn component_json(c: Component) -> str {
+    let about = if c.doc == "" { "" } else { ",\"description\":${quoted(c.doc)}" }
+    if c.values.len() > 0 { return "\"${c.name}\":{\"type\":\"string\"${about},\"enum\":[${std.text.join(c.values, ",")}]}" }
+    if c.variants.len() > 0 { return "\"${c.name}\":{\"oneOf\":[${std.text.join(c.variants, ",")}]${about}}" }
+    let properties = [property_json(p) for p in c.properties]
+    let required = ["\"${p.wire}\"" for p in c.properties if p.required]
+    let list = if required.len() == 0 { "" } else { ",\"required\":[${std.text.join(required, ",")}]" }
+    "\"${c.name}\":{\"type\":\"object\"${about},\"properties\":{${std.text.join(properties, ",")}}${list}}"
+}
+
+pub fn property_json(p: Property) -> str {
+    let schema = with_keywords(p.schema, p.keywords)
+    if p.doc != "" { schema = with_keywords(schema, "\"description\":${quoted(p.doc)}") }
+    "\"${p.wire}\":${schema}"
+}
+
+priv fn schema_of(o: Operation, input: str) -> str {
+    for i in o.inputs { if i.name == input { return i.schema.clone() } }
+    "{}"
+}
+
+priv fn operation_json(e: http.EndpointContract, o: Operation, bearer: bool) -> str {
+    let method = match e.method {
+        .Get => "get", .Post => "post", .Put => "put", .Patch => "patch", .Delete => "delete",
+        .Head => "head", .Options => "options", .Trace => "trace", _ => "x-other",
+    }
+    let summary = if e.summary == "" { o.doc.clone() } else { e.summary.clone() }
+    let out = "\"${method}\":{\"operationId\":${quoted(o.id)}"
+    let group = before_dot(o.id)
+    if group != "" { out.push(",\"tags\":[${quoted(group)}]") }
+    if summary != "" { out.push(",\"summary\":${quoted(summary)}") }
+    if o.doc != "" && o.doc != summary { out.push(",\"description\":${quoted(o.doc)}") }
+
+    let parameters: Vec<str> = []
+    let checks_values = false
+    // A mount's path parameters are only in the path, not in the contract's list.
+    for i in o.inputs {
+        if e.path.contains("{${i.name}}") {
+            parameters.push("{\"name\":\"${i.name}\",\"in\":\"path\",\"required\":true,\"schema\":${i.schema}}")
+        }
+    }
+    let in_path = parameters.len() > 0
+    let body = ""
+    for p in e.params {
+        let place = match p.location { .Query => "query", .Header => "header", .Cookie => "cookie", _ => "" }
+        if o.inputs.any({ i => i.is_query && i.name == p.name }) {
+            checks_values = true
+            let values = schema_of(o, p.name)
+            if values != "" { parameters.push(values) }
+        } else if place != "" {
+            checks_values = true
+            parameters.push("{\"name\":${quoted(p.wire_name)},\"in\":\"${place}\",\"required\":${p.required},\"schema\":${schema_of(o, p.name)}}")
+        }
+        let media = match p.location {
+            .Body => "application/json", .Form => "application/x-www-form-urlencoded", .RawBody => "application/octet-stream", _ => "",
+        }
+        if media != "" { body = ",\"requestBody\":{\"required\":true,\"content\":{\"${media}\":{\"schema\":${schema_of(o, p.name)}}}}" }
+    }
+    if parameters.len() > 0 { out.push(",\"parameters\":[${std.text.join(parameters, ",")}]") }
+    out.push(body)
+
+    let failures = o.failures.clone()
+    if checks_values { add(mut failures, 400, "") }
+    if bearer && !e.is_public { add(mut failures, 401, "") }
+    if o.permission != "" {
+        let needs = "Needs the `${o.permission}` permission."
+        // A route's own reason for a 403 comes on top of that.
+        for f in mut failures { if f.status == 403 { f.doc = std.text.join([needs.clone(), f.doc.clone()], " ") } }
+        add(mut failures, 403, needs)
+    }
+    // `http` doesn't match a route when a path value has the wrong type.
+    if in_path { add(mut failures, 404, "") }
+    if body != "" { add(mut failures, 422, "") }
+    let responses: Vec<str> = [success_json(e, o)]
+    for f in failures {
+        let status = f.status
+        // The validation answer is what `Answered` stands for here.
+        if status == 0 && o.invalid_body != "" { continue }
+        let key = if status == 0 { "default" } else { "${status}" }
+        responses.push(failure_json(key, f, if status == 422 && o.invalid_body != "" { o.invalid_body } else { PROBLEM }))
+    }
+    out.push(",\"responses\":{${std.text.join(responses, ",")}}")
+    if bearer && e.is_public { out.push(",\"security\":[]") }
+    if bearer && o.permission != "" { out.push(",\"security\":[{\"bearer\":[${quoted(o.permission)}]}]") }
+    out.push("}")
+    out
+}
+
+priv fn success_json(e: http.EndpointContract, o: Operation) -> str {
+    match o.answer {
+        .Empty => "\"${e.status}\":{\"description\":\"Done\"}",
+        .Any => "\"${e.status}\":{\"description\":\"OK\"}",
+        .Text => "\"${e.status}\":{\"description\":\"OK\",\"content\":{\"text/plain\":{\"schema\":${o.response}}}}",
+        .Json => "\"${e.status}\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":${o.response}}}}",
+    }
+}
+
+priv fn failure_json(key: str, f: Failure, schema: str) -> str {
+    let about = if f.doc == "" { meaning(f.status) } else { f.doc.clone() }
+    "\"${key}\":{\"description\":${quoted(about)},\"content\":{\"application/problem+json\":{\"schema\":${schema}}}}"
+}
+
+priv fn add(mut list: Vec<Failure>, status: u16, doc: str) {
+    if !list.any({ f => f.status == status }) { list.push(Failure { status, doc: doc.clone() }) }
+}
+
+priv fn before_dot(id: str) -> str {
+    for i in 0..id.len() { if id.byte(i) == '.' { return id[0..i].clone() } }
+    ""
+}
+
+priv fn meaning(status: u16) -> str {
+    if status == 0 { "Something else went wrong" }
+    else if status == 400 { "A parameter is invalid" }
+    else if status == 401 { "Not logged in" }
+    else if status == 403 { "Not allowed" }
+    else if status == 404 { "Not found" }
+    else if status == 409 { "Conflicts with what is there" }
+    else if status == 410 { "No longer works" }
+    else if status == 422 { "The body is invalid" }
+    else { "Error" }
+}

@@ -1,0 +1,53 @@
+namespace blood_tickets.invitations
+
+pub layer Live: Api needs { blood_tickets.orgs.Current } {
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Invitation> {
+        let org = blood_tickets.orgs.Current.id()
+        paging.of([i.clone() for i in all() if i.org_id == org])
+    }
+
+    fn create(move input: validate.Input<New>) -> Invitation fails { http.Answered } {
+        let new = input.valid()?
+        let org = blood_tickets.orgs.Current.id()
+        if blood_tickets.members.has_email(org, new.email) { fail validate.reject("email", "is already a member") }
+        if all().any({ i => i.org_id == org && i.email == new.email }) { fail validate.reject("email", "is already invited") }
+        Invitation {
+            id: blood_tickets.dummy.NEW_ID,
+            org_id: org,
+            invited_by: blood_tickets.users.current().as_person(),
+            email: new.email.clone(),
+            role: new.role,
+            expires_at: IN_A_WEEK,
+            created_at: blood_tickets.dummy.NOW,
+        }
+    }
+
+    fn resend(invitation: u64) -> Invitation fails { std.NotFound } {
+        let found = find(blood_tickets.orgs.Current.id(), invitation)?
+        found.expires_at = IN_A_WEEK
+        found
+    }
+
+    fn revoke(invitation: u64) -> () fails { std.NotFound } {
+        let _ = find(blood_tickets.orgs.Current.id(), invitation)?
+    }
+}
+
+pub fn preview(move input: validate.Input<Token>) -> Preview fails { Expired, http.Answered } {
+    let found = opened(input.valid()?.token)?
+    Preview {
+        org_name: "Acme", invited_by: found.invited_by.clone(), email: found.email.clone(), role: found.role,
+        expires_at: found.expires_at.clone(),
+    }
+}
+
+pub fn accept(move input: validate.Input<Token>) -> blood_tickets.members.Member fails { Expired, ForSomeoneElse, http.Answered } {
+    let found = opened(input.valid()?.token)?
+    let me = blood_tickets.users.current()
+    if me.email != found.email { fail ForSomeoneElse {} }
+    blood_tickets.members.Member {
+        org_id: found.org_id, user: me.as_person(), email: me.email.clone(),
+        role: match found.role { .Admin => blood_tickets.access.Role.Admin, .Member => blood_tickets.access.Role.Member },
+        joined_at: blood_tickets.dummy.NOW,
+    }
+}

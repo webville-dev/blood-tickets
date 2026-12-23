@@ -1,0 +1,20 @@
+namespace blood_tickets.users
+
+pub layer Live: Api {
+    fn get() -> User { current() }
+
+    fn update(move input: validate.Input<Update>) -> User fails { http.Answered } {
+        let changes = input.valid()?
+        let user = current()
+        if changes.name is .Set { value } { user.name = value.clone() }
+        changes.avatar_url.clone().apply(mut user.avatar_url)
+        user
+    }
+
+    fn change_password(move input: validate.Input<ChangePassword>) -> () fails { http.Answered } {
+        let passwords = input.valid()?
+        if passwords.current_password != blood_tickets.dummy.PASSWORD {
+            fail validate.reject("currentPassword", "isn't your password")
+        }
+    }
+}

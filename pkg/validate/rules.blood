@@ -1,0 +1,204 @@
+namespace validate
+
+/// What `@validate.Rules(..)` takes, beside `custom` and `together`. See [[Rules]].
+pub struct Options {
+    /// On a field: its name in JSON, when `@std.Json(rename: ..)` changes it.
+    pub name: str = "",
+    /// On the struct: `"camelCase"`, when `@std.Json(rename_all: ..)` says so.
+    pub rename_all: str = "",
+    pub min: i64 = 0,
+    pub max: i64 = 0,
+    pub min_length: i64 = 0,
+    pub max_length: i64 = 0,
+    pub email: bool = false,
+    pub not_null: bool = false,
+    pub message: str = "",
+}
+
+/// Derive it on a request body, and write the rules on its fields:
+///
+///     @derive(std.Json, openapi.Schema, validate.Rules)
+///     @validate.Rules(together: ends_after_starts)
+///     pub struct New {
+///         @validate.Rules(min_length: 1, max_length: 100) name: str,
+///         @validate.Rules(custom: slug) slug: str,
+///         @validate.Rules(min: 1, max: 13, message: "Pick 1 to 13 points") points: Option<u64>,
+///     }
+///
+/// Text takes `min_length`, `max_length`, `email` and `custom`; whole numbers take `min` and `max`.
+/// `not_null` goes on a `std.FieldPatch` that can be changed but not cleared.
+/// `message` replaces what any of them say. An absent `Option` passes. A field whose type has
+/// rules of its own is checked too, and so are lists of them.
+///
+/// Problems are reported under a field's JSON name, which this can't see for itself. When `std.Json`
+/// renames fields, say so here too with `name` or `rename_all`; a build that describes the body with
+/// `openapi` stops if the two differ.
+///
+/// `custom` is a `fn(text: str) -> str` that returns what is wrong, or `""`. `together` is a
+/// `fn(x: New, mut p: validate.Problems)` for rules about more than one field.
+@deriver(validate.derive_rules, attrs: validate.Options, uses: [
+    std.Option, validate.internal.min, validate.internal.max, validate.internal.min_length, validate.internal.max_length,
+    validate.internal.email, validate.internal.not_null, validate.internal.has_text, validate.internal.text_of, validate.internal.refuse, validate.internal.read, validate.internal.read_nested,
+    validate.internal.check_nested, validate.internal.is_object, validate.internal.Holds, validate.internal.begin_rules, validate.internal.describe_field, validate.internal.describe_nested, validate.internal.describe_not_null,
+])
+pub trait Rules {
+    fn check(x: Self, mut p: Problems)
+    /// What a `together` function looks like, and how it is called.
+    fn together(x: Self, mut p: Problems)
+    /// What a `custom` function looks like.
+    fn custom(text: str) -> str
+    /// Finds what it can in JSON that didn't decode, so one wrong type doesn't hide the rest.
+    fn inspect(c: std.json.Cursor, mut p: Problems)
+    /// Puts the rules in the OpenAPI document.
+    fn describe(mut b: openapi.Builder)
+}
+
+impl<T: Rules> Rules for Option<T> {
+    fn check(x: Option<T>, mut p: Problems) { if x is .Some(v) { Rules.check<T>(v, mut p) } }
+    fn together(x: Option<T>, mut p: Problems) { if x is .Some(v) { Rules.together<T>(v, mut p) } }
+    fn custom(_text: str) -> str { "" }
+    fn inspect(c: std.json.Cursor, mut p: Problems) { Rules.inspect<T>(c, mut p) }
+    fn describe(mut b: openapi.Builder) { Rules.describe<T>(mut b) }
+}
+
+impl<T: std.Json + Rules> Rules for Vec<T> {
+    fn check(x: Vec<T>, mut p: Problems) {
+        for i in 0..x.len() { validate.internal.check_nested<T>(x[i], "${i}", mut p) }
+    }
+    fn together(_x: Vec<T>, mut _p: Problems) {}
+    fn custom(_text: str) -> str { "" }
+    fn inspect(c: std.json.Cursor, mut p: Problems) { validate.internal.inspect_list<T>(c, mut p) }
+    fn describe(mut b: openapi.Builder) { Rules.describe<T>(mut b) }
+}
+
+/// Which `validate.internal.Holds` a field's type is.
+priv fn holds_what(s: std.meta.Schema, ty: std.meta.Ty) -> str {
+    let inner = std.meta.instance_item(s, ty, "std.Option") ?? std.meta.instance_item(s, ty, "std.FieldPatch") ?? ty
+    if std.meta.instance_item(s, inner, "std.Vec") is .Some(_) { return "List" }
+    match std.meta.ty_node(s, inner) {
+        std.meta.TyNode.Named { def, .. } => match std.meta.def_info(s, def).shape {
+            std.meta.DefShape.Enum { .. } => "Choice",
+            std.meta.DefShape.Struct { .. } => "Object",
+            _ => "Value",
+        },
+        _ => "Value",
+    }
+}
+
+@budget(max_steps: 2000000)
+pub fn derive_rules(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let option = std.meta.declared_use(s, "std.Option")?
+    let min = std.meta.declared_use(s, "validate.internal.min")?
+    let max = std.meta.declared_use(s, "validate.internal.max")?
+    let min_length = std.meta.declared_use(s, "validate.internal.min_length")?
+    let max_length = std.meta.declared_use(s, "validate.internal.max_length")?
+    let email = std.meta.declared_use(s, "validate.internal.email")?
+    let not_null = std.meta.declared_use(s, "validate.internal.not_null")?
+    let describe_not_null = std.meta.declared_use(s, "validate.internal.describe_not_null")?
+    let has_text = std.meta.declared_use(s, "validate.internal.has_text")?
+    let text_of = std.meta.declared_use(s, "validate.internal.text_of")?
+    let refuse = std.meta.declared_use(s, "validate.internal.refuse")?
+    let read = std.meta.declared_use(s, "validate.internal.read")?
+    let read_nested = std.meta.declared_use(s, "validate.internal.read_nested")?
+    let check_nested = std.meta.declared_use(s, "validate.internal.check_nested")?
+    let is_object = std.meta.declared_use(s, "validate.internal.is_object")?
+    let holds_def = std.meta.declared_use(s, "validate.internal.Holds")?
+    let begin_rules = std.meta.declared_use(s, "validate.internal.begin_rules")?
+    let describe_field = std.meta.declared_use(s, "validate.internal.describe_field")?
+    let describe_nested = std.meta.declared_use(s, "validate.internal.describe_nested")?
+
+    let info = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Struct { fields, .. } = info.shape else {
+        fail std.meta.Refused { field: "", reason: "validate.Rules needs a struct" }
+    }
+    let header = std.meta.def_attrs(s, s.target)
+    for a in header {
+        if a.key != "together" && a.key != "rename_all" { fail std.meta.Refused { field: "", reason: "@validate.Rules(${a.key}: ..) goes on a field; a struct takes `together` and `rename_all`" } }
+    }
+    let rename_all = std.meta.attr_str(header, "rename_all", "")?
+    if rename_all != "" && rename_all != "camelCase" {
+        fail std.meta.Refused { field: "", reason: "validate.Rules only knows `rename_all: \"camelCase\"`; put `name` on each field instead" }
+    }
+    let path = info.path.clone()
+    let b = std.meta.builder(s)
+    let first = std.meta.param(mut b, 0)
+    let p = std.meta.param(mut b, 1)
+    let check = std.meta.unit(mut b)
+    let inspect = std.meta.unit(mut b)
+    let describe = std.meta.unit(mut b)
+    for f in fields {
+        let field = f.name.clone()
+        let name = std.meta.attr_str(f.attrs, "name", if rename_all == "" { field.clone() } else { validate.internal.camel_case(field) })?
+        let ty = f.ty
+        let message = std.meta.attr_str(f.attrs, "message", "")?
+        let given = std.meta.field_expr(mut b, first, f.name)
+        let maybe_ty = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: option, args: [ty] })
+        let slot = "f_${field}"
+        let maybe = std.meta.local(mut b, slot)
+        let on_maybe = std.meta.unit(mut b)
+        let words: Vec<str> = []
+        let never_null = false
+        for a in f.attrs {
+            if a.key == "message" || a.key == "name" { continue }
+            if a.key == "custom" {
+                let .Some(rule) = std.meta.attr_fn(f.attrs, "custom")? else { continue }
+                check = quote { $check; if $has_text::<$(ty)>($given) { $refuse(mut $p, $name, $message, $rule($text_of::<$(ty)>($given))) } }
+                on_maybe = quote { $on_maybe; if $has_text::<$(maybe_ty)>($maybe) { $refuse(mut $p, $name, $message, $rule($text_of::<$(maybe_ty)>($maybe))) } }
+                continue
+            }
+            if a.key == "email" {
+                if !std.meta.attr_bool(f.attrs, "email")? { continue }
+                check = quote { $check; $email::<$(ty)>(mut $p, $given, $name, $message) }
+                on_maybe = quote { $on_maybe; $email::<$(maybe_ty)>(mut $p, $maybe, $name, $message) }
+                words.push("\"format\":\"email\"")
+                continue
+            }
+            if a.key == "not_null" {
+                if !std.meta.attr_bool(f.attrs, "not_null")? { continue }
+                if std.meta.instance_item(s, ty, "std.FieldPatch") is .None { fail std.meta.Refused { field, reason: "`not_null` is for a `std.FieldPatch`; other fields that can't be null just aren't an `Option`" } }
+                check = quote { $check; $not_null::<$(ty)>(mut $p, $given, $name, $message) }
+                on_maybe = quote { $on_maybe; $not_null::<$(maybe_ty)>(mut $p, $maybe, $name, $message) }
+                never_null = true
+                continue
+            }
+            let (rule, word) = if a.key == "min" { (min, "minimum") }
+                else if a.key == "max" { (max, "maximum") }
+                else if a.key == "min_length" { (min_length, "minLength") }
+                else if a.key == "max_length" { (max_length, "maxLength") }
+                else { fail std.meta.Refused { field: name, reason: "@validate.Rules(${a.key}: ..) can't go on a field" } }
+            let n = std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.I64 { value: std.meta.attr_int(f.attrs, a.key, 0)? } })
+            check = quote { $check; $rule::<$(ty)>(mut $p, $given, $n, $name, $message) }
+            on_maybe = quote { $on_maybe; $rule::<$(maybe_ty)>(mut $p, $maybe, $n, $name, $message) }
+            words.push("\"${word}\":${std.meta.attr_int(f.attrs, a.key, 0)?}")
+        }
+        let has_default = !(f.default is std.meta.Default.Required)
+        if !has_default && std.meta.instance_item(s, ty, "std.FieldPatch") is .Some(_) {
+            fail std.meta.Refused { field, reason: "give it `= .Unchanged`, or `std.Json` refuses a body that leaves it out" }
+        }
+        let optional = std.meta.instance_item(s, ty, "std.Option") is .Some(_)
+        let required = !has_default && !optional
+        let holds = std.meta.enum_unit(mut b, holds_def, holds_what(s, ty))
+        if std.meta.has_impl(s, ty) {
+            check = quote { $check; $check_nested::<$(ty)>($given, $name, mut $p) }
+            inspect = quote { $inspect; $read_nested::<$(ty)>($first, $name, $holds, $required, mut $p) }
+            describe = quote { $describe; $describe_nested::<$(ty)>(mut $first) }
+        } else {
+            let step = std.meta.push_expr(mut b, std.meta.ExprNode.Let {
+                name: slot, ty: maybe_ty, value: quote { $read::<$(ty)>($first, $name, $holds, $required, mut $p) }, body: on_maybe,
+            })
+            inspect = quote { $inspect; $step }
+        }
+        let keywords = std.text.join(words, ",")
+        describe = quote { $describe; $describe_field(mut $first, $path, $field, $name, $keywords) }
+        if never_null { describe = quote { $describe; $describe_not_null(mut $first, $path, $field) } }
+    }
+    let together = std.meta.unit(mut b)
+    if std.meta.attr_fn(header, "together")? is .Some(rule) { together = quote { $rule($first, mut $p) } }
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "check", overflow: .Default, body: check },
+        std.meta.ImplFn { name: "together", overflow: .Default, body: together },
+        std.meta.ImplFn { name: "custom", overflow: .Default, body: std.meta.str_lit(mut b, "") },
+        std.meta.ImplFn { name: "inspect", overflow: .Default, body: quote { if $is_object($first) { $inspect } } },
+        std.meta.ImplFn { name: "describe", overflow: .Default, body: quote { if $begin_rules(mut $first, $path) { $describe } } },
+    ])
+}

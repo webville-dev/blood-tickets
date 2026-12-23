@@ -1,0 +1,53 @@
+namespace openapi.internal
+
+/// `schema` with more keywords. Rules replace the lower bound every unsigned number starts with.
+pub fn with_keywords(schema: str, keywords: str) -> str {
+    if keywords == "" { return schema.clone() }
+    let base = schema.clone()
+    if keywords.contains("\"minimum\":") || keywords.contains("\"exclusiveMinimum\":") {
+        base = base.replace(",\"minimum\":0", "")
+    }
+    "${base[0..base.len() - 1]},${keywords}}"
+}
+
+/// `{"type":"string"}` becomes `{"type":["string","null"]}`; a reference has to be wrapped.
+pub fn nullable(schema: str) -> str {
+    let start = "{\"type\":\""
+    if schema.len() > start.len() && schema[0..start.len()] == start {
+        for i in start.len()..schema.len() {
+            if schema.byte(i) == '"' {
+                return "{\"type\":[\"${schema[start.len()..i]}\",\"null\"]${schema[i + 1..schema.len()]}"
+            }
+        }
+    }
+    "{\"anyOf\":[${schema},{\"type\":\"null\"}]}"
+}
+
+/// Undoes [[nullable]].
+pub fn not_null(schema: str) -> str {
+    let end = ",{\"type\":\"null\"}]}"
+    let start = "{\"anyOf\":["
+    if schema.len() > start.len() + end.len() && schema[0..start.len()] == start && schema[schema.len() - end.len()..schema.len()] == end {
+        return schema[start.len()..schema.len() - end.len()].clone()
+    }
+    let out = schema.clone()
+    for word in ["string", "integer", "number", "boolean", "array", "object"] {
+        out = out.replace("\"type\":[\"${word}\",\"null\"]", "\"type\":\"${word}\"")
+    }
+    out
+}
+
+pub fn require(ok: bool, text: str, rule: str) fails { http.ParamError } {
+    if !ok { fail http.ParamError.InvalidValue { text: text.clone(), expected: rule.clone() } }
+}
+
+pub fn read_enum<T: std.Json>(text: str) -> T fails { http.ParamError } {
+    try { std.json.decode<T>(std.json.encode(text))? } catch {
+        std.json.Bad { .. } => fail http.ParamError.InvalidValue { text: text.clone(), expected: "one of the listed values" }
+    }
+}
+
+pub fn write_enum<T: std.Json>(value: T, mut out: str) {
+    let json = std.json.encode(value)
+    out.push(json[1..json.len() - 1])
+}

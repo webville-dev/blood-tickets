@@ -1,0 +1,89 @@
+namespace validate
+
+@derive(Copy, std.Json)
+@std.Json(rename_all: "snake_case")
+enum Size { Small, ExtraLarge }
+
+@derive(std.Json, Rules)
+struct Item { @validate.Rules(min_length: 1) name: str, @validate.Rules(min: 1, max: 9) quantity: u64 }
+
+@derive(std.Json, Rules)
+@std.Json(rename_all: "camelCase")
+@validate.Rules(together: leaves_after_arriving, rename_all: "camelCase")
+struct Booking {
+    @validate.Rules(email: true, message: "Enter your email") email: str,
+    @validate.Rules(custom: capital) code: Option<str>,
+    size: Size = Size.Small,
+    tags: Vec<str> = [],
+    items: Vec<Item>,
+    arrives_on: u64,
+    @validate.Rules(max: 365) leaves_on: std.FieldPatch<u64> = .Unchanged,
+    @validate.Rules(not_null: true) paid: std.FieldPatch<bool> = .Unchanged,
+}
+
+priv fn capital(text: str) -> str { if text.len() == 0 || text.byte(0) < 'A' || text.byte(0) > 'Z' { "must start with a capital letter" } else { "" } }
+
+priv fn leaves_after_arriving(b: Booking, mut p: Problems) {
+    if b.leaves_on is .Set { value } { if value <= b.arrives_on { p.add("leavesOn", "must be after you arrive") } }
+}
+
+/// `field: message` for everything wrong with `body`.
+priv fn problems(body: str) -> Vec<str> fails { std.json.Bad } {
+    let input = std.json.decode<Input<Booking>>(body)?
+    try {
+        let _ = input.valid()?
+        []
+    } catch {
+        http.Answered { answer } => {
+            let http.Body.Text(json) = answer.body else { return ["the answer has no text"] }
+            ["${e.field}: ${e.message}" for e in std.json.decode<Rejection>(json)?.errors]
+        }
+    }
+}
+
+test "a good body passes, with what it left out filled in" {
+    assert problems("{\"email\":\"a@b.co\",\"items\":[{\"name\":\"Tent\",\"quantity\":1}],\"arrivesOn\":3}")? == []
+    assert problems("{\"email\":\"a@b.co\",\"code\":\"Abc\",\"size\":\"extra_large\",\"items\":[],\"arrivesOn\":3,\"leavesOn\":4}")? == []
+}
+
+test "wrong types, missing fields, broken rules and list items are all reported at once" {
+    assert problems("{\"email\":\"nope\",\"code\":\"x\",\"size\":\"huge\",\"tags\":[1],\"items\":[{\"name\":\"\",\"quantity\":\"two\"},7]}")? == [
+        "email: Enter your email",
+        "code: must start with a capital letter",
+        "size: must be one of the allowed values",
+        "tags: has an item that isn't text",
+        "items.0.name: can't be empty",
+        "items.0.quantity: must be a whole number, zero or more",
+        "items.1: must be an object",
+        "arrivesOn: is required",
+    ]
+}
+
+test "rules still run on a field that JSON spells differently" {
+    assert problems("{\"email\":\"a@b.co\",\"items\":[],\"arrivesOn\":3,\"leavesOn\":400}")? == ["leavesOn: must be at most 365"]
+}
+
+test "null is refused where it can't clear anything, whatever else is wrong" {
+    assert problems("{\"email\":\"a@b.co\",\"items\":[],\"arrivesOn\":3,\"leavesOn\":null,\"paid\":null}")? == ["paid: can't be null"]
+    assert problems("{\"email\":\"a@b.co\",\"items\":[],\"arrivesOn\":\"3\",\"paid\":null}")? == ["arrivesOn: must be a whole number, zero or more", "paid: can't be null"]
+}
+
+test "a rule about two fields runs once each of them is right" {
+    assert problems("{\"email\":\"a@b.co\",\"items\":[],\"arrivesOn\":3,\"leavesOn\":2}")? == ["leavesOn: must be after you arrive"]
+    assert problems("{\"email\":\"nope\",\"items\":[],\"arrivesOn\":3,\"leavesOn\":2}")? == ["email: Enter your email"]
+}
+
+test "a body that isn't an object says so" { assert problems("[]")? == [": must be an object"] }
+
+@derive(std.Json, openapi.Schema, Rules)
+struct Renamed { @std.Json(rename: "fullName") @validate.Rules(min_length: 1) name: str }
+
+@derive(http.Api, openapi.Operations)
+service Forms {
+    @http.post(path: "/")
+    fn send(move input: Input<Renamed>) -> () fails { http.Answered }
+}
+
+test "a rule under the wrong JSON name is caught when the API is described" {
+    assert openapi.check(Forms.contract(), Forms.description()) == "validate calls `validate.Renamed.name` `name`, but it is `fullName` in JSON; set `name` or `rename_all` in its `@validate.Rules`"
+}

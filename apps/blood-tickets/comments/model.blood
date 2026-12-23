@@ -1,0 +1,25 @@
+namespace blood_tickets.comments
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Comment {
+    id: u64,
+    ticket_id: u64,
+    author: blood_tickets.users.Person,
+    body: str,
+    @openapi.Schema(format: "date-time") created_at: str,
+    @openapi.Schema(format: "date-time") edited_at: Option<str>,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct Body { @validate.Rules(min_length: 1, max_length: 10000) body: str }
+
+/// Only its author can edit a comment.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 403)
+pub struct NotAuthor {}
+
+/// Only its author, or someone with the `comments.delete` permission, can delete a comment.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 403)
+pub struct MayNotDelete {}

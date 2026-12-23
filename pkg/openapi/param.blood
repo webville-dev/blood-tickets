@@ -1,0 +1,118 @@
+namespace openapi
+
+/// Derive it on a type to use it as a path, query, header or cookie value.
+///
+/// An enum is then spelled in URLs the way it is spelled in JSON. A struct with one refined field
+/// has `http` answer 400 when the rule is broken:
+///
+///     pub type Limit = u64 where self >= 1 && self <= 100
+///     @derive(openapi.Param)
+///     pub struct PageSize { pub value: Limit }
+@deriver(openapi.derive_param, outputs: ["impl http.ParamValue for {T}", "impl openapi.ParamSchema for {T}"], uses: [
+    http.ParamValue, openapi.ParamSchema, openapi.Schema,
+    openapi.internal.with_keywords, openapi.internal.require, openapi.internal.read_enum, openapi.internal.write_enum,
+])
+pub trait Param {}
+
+/// The schema of a value in a URL or header. Get it with `@derive(openapi.Param)`.
+pub trait ParamSchema {
+    fn describe(mut b: Builder) -> str
+    /// Any value it can hold, for `openapi.Params` to see how it is written.
+    fn sample() -> Self
+}
+
+impl ParamSchema for bool { fn describe(mut b: Builder) -> str { Schema.schema<bool>(mut b) } fn sample() -> bool { Schema.sample<bool>(0) } }
+impl ParamSchema for str { fn describe(mut b: Builder) -> str { Schema.schema<str>(mut b) } fn sample() -> str { Schema.sample<str>(0) } }
+impl ParamSchema for i8 { fn describe(mut b: Builder) -> str { Schema.schema<i8>(mut b) } fn sample() -> i8 { Schema.sample<i8>(0) } }
+impl ParamSchema for i16 { fn describe(mut b: Builder) -> str { Schema.schema<i16>(mut b) } fn sample() -> i16 { Schema.sample<i16>(0) } }
+impl ParamSchema for i32 { fn describe(mut b: Builder) -> str { Schema.schema<i32>(mut b) } fn sample() -> i32 { Schema.sample<i32>(0) } }
+impl ParamSchema for i64 { fn describe(mut b: Builder) -> str { Schema.schema<i64>(mut b) } fn sample() -> i64 { Schema.sample<i64>(0) } }
+impl ParamSchema for u8 { fn describe(mut b: Builder) -> str { Schema.schema<u8>(mut b) } fn sample() -> u8 { Schema.sample<u8>(0) } }
+impl ParamSchema for u16 { fn describe(mut b: Builder) -> str { Schema.schema<u16>(mut b) } fn sample() -> u16 { Schema.sample<u16>(0) } }
+impl ParamSchema for u32 { fn describe(mut b: Builder) -> str { Schema.schema<u32>(mut b) } fn sample() -> u32 { Schema.sample<u32>(0) } }
+impl ParamSchema for u64 { fn describe(mut b: Builder) -> str { Schema.schema<u64>(mut b) } fn sample() -> u64 { Schema.sample<u64>(0) } }
+/// Left out of the URL when absent, so it is optional and never null.
+impl<T: ParamSchema> ParamSchema for Option<T> {
+    fn describe(mut b: Builder) -> str { ParamSchema.describe<T>(mut b) }
+    fn sample() -> Option<T> { .Some(ParamSchema.sample<T>()) }
+}
+/// A repeated query key: `?label=1&label=2`.
+impl<T: ParamSchema> ParamSchema for Vec<T> {
+    fn describe(mut b: Builder) -> str { "{\"type\":\"array\",\"items\":${ParamSchema.describe<T>(mut b)}}" }
+    fn sample() -> Vec<T> { [ParamSchema.sample<T>()] }
+}
+
+@budget(max_steps: 1000000)
+pub fn derive_param(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let param_value = std.meta.declared_use(s, "http.ParamValue")?
+    let param_trait = std.meta.declared_use(s, "openapi.ParamSchema")?
+    let schema_trait = std.meta.declared_use(s, "openapi.Schema")?
+    let with_keywords = std.meta.declared_use(s, "openapi.internal.with_keywords")?
+    let require = std.meta.declared_use(s, "openapi.internal.require")?
+    let read_enum = std.meta.declared_use(s, "openapi.internal.read_enum")?
+    let write_enum = std.meta.declared_use(s, "openapi.internal.write_enum")?
+
+    let info = std.meta.def_info(s, s.target)
+    let b = std.meta.builder(s)
+    let me = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: s.target, args: [] })
+    let first = std.meta.param(mut b, 0)
+    let second = std.meta.param(mut b, 1)
+    let read = std.meta.unit(mut b)
+    let write = std.meta.unit(mut b)
+    let describe = std.meta.unit(mut b)
+    let sample = std.meta.unit(mut b)
+    match info.shape {
+        std.meta.DefShape.Enum { .. } => {
+            read = quote { $read_enum::<$(me)>($first)? }
+            write = quote { $write_enum::<$(me)>($first, mut $second) }
+            describe = quote { $(schema_trait).schema::<$(me)>(mut $first) }
+            sample = quote { $(schema_trait).sample::<$(me)>(0) }
+        },
+        std.meta.DefShape.Struct { fields, .. } => {
+            if fields.len() != 1 { fail std.meta.Refused { field: "", reason: "openapi.Param needs an enum, or a struct with one refined field" } }
+            let f = fields[0]
+            let .Some(r) = f.refined else {
+                fail std.meta.Refused { field: f.name.clone(), reason: "openapi.Param's field needs a refined type (`type Limit = u64 where ..`)" }
+            }
+            let rules = openapi.internal.keywords(r.rule)
+            if rules == "" {
+                fail std.meta.Refused { field: f.name.clone(), reason: "openapi can't read the rule of `${r.name}`, so it would be missing from the document; use comparisons joined with `&&`" }
+            }
+            let std.meta.TyNode.Named { def: refined, .. } = std.meta.ty_node(s, f.ty) else {
+                fail std.meta.Refused { field: f.name.clone(), reason: "not a named type" }
+            }
+            let rule = r.rule.clone()
+            let base = r.base
+            let holds = r.holds
+            let v = std.meta.local(mut b, "v")
+            let built = std.meta.push_expr(mut b, std.meta.ExprNode.StructInit {
+                ty: s.target, type_args: [],
+                fields: [std.meta.FieldInit { name: f.name.clone(), value: std.meta.refined_value(mut b, refined, v) }],
+            })
+            read = std.meta.push_expr(mut b, std.meta.ExprNode.Let {
+                name: "v", ty: base, value: quote { $param_value.from_param::<$(base)>($first)? },
+                body: quote { $require($holds($v), $first, $rule)?; $built },
+            })
+            let inner = std.meta.field_expr(mut b, first, f.name)
+            write = quote { $param_value.write_param::<$(base)>($inner, mut $second) }
+            let lowest = openapi.internal.sample_number(r.rule)
+            let is_text = std.meta.ty_node(s, base) is std.meta.TyNode.Str
+            let example = if is_text { std.meta.str_lit(mut b, "x") } else { quote { $lowest } }
+            sample = std.meta.push_expr(mut b, std.meta.ExprNode.StructInit {
+                ty: s.target, type_args: [], fields: [std.meta.FieldInit { name: f.name.clone(), value: example }],
+            })
+            describe = quote { $with_keywords($(schema_trait).schema::<$(base)>(mut $first), $rules) }
+        },
+        _ => fail std.meta.Refused { field: "", reason: "openapi.Param needs an enum, or a struct with one refined field" },
+    }
+    std.meta.items(b, [
+        std.meta.Item.Impl { trait_def: param_value, self_type: me, fns: [
+            std.meta.ImplFn { name: "from_param", overflow: .Default, body: read },
+            std.meta.ImplFn { name: "write_param", overflow: .Default, body: write },
+        ] },
+        std.meta.Item.Impl { trait_def: param_trait, self_type: me, fns: [
+            std.meta.ImplFn { name: "describe", overflow: .Default, body: describe },
+            std.meta.ImplFn { name: "sample", overflow: .Default, body: sample },
+        ] },
+    ])
+}

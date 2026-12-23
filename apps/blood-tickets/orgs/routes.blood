@@ -1,0 +1,49 @@
+/// Orgs. Everything an org owns is mounted under it, and sees which org
+/// through `blood_tickets.orgs.Current`.
+namespace blood_tickets.orgs
+
+@derive(http.Api, openapi.Operations)
+pub service Api {
+    @http.get(path: "/", summary: "List your orgs")
+    @http.query_struct(paging)
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Org>
+
+    @http.post(path: "/", status: 201, summary: "Create an org")
+    @http.body(input)
+    fn create(move input: validate.Input<New>) -> Org fails { http.Answered }
+
+    @http.get(path: "/{org}", summary: "Show an org")
+    @openapi.operation(permission: "orgs.read")
+    fn get(org: u64) -> Org fails { std.NotFound }
+
+    @http.patch(path: "/{org}", summary: "Update an org")
+    @openapi.operation(permission: "orgs.update")
+    @http.body(input)
+    fn update(org: u64, move input: validate.Input<Update>) -> Org fails { std.NotFound, http.Answered }
+
+    @http.delete(path: "/{org}", summary: "Delete an org")
+    @openapi.operation(permission: "orgs.delete")
+    fn delete(org: u64) -> () fails { std.NotFound }
+
+    /// Tickets in every project that isn't archived.
+    @http.get(path: "/{org}/tickets", summary: "Search an org's tickets")
+    @http.query_struct(filter, paging)
+    @openapi.operation(id: "tickets.search", permission: "tickets.read")
+    fn tickets(org: u64, project: Vec<u64>, filter: blood_tickets.tickets.Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<blood_tickets.tickets.Ticket> fails { std.NotFound }
+
+    @http.mount(path: "/{org}/members")
+    @openapi.mount(from: blood_tickets.members.Api.operations)
+    fn members(org: u64, mut r: http.At<blood_tickets.members.Api.Routes>) -> http.Response
+
+    @http.mount(path: "/{org}/invitations")
+    @openapi.mount(from: blood_tickets.invitations.Api.operations)
+    fn invitations(org: u64, mut r: http.At<blood_tickets.invitations.Api.Routes>) -> http.Response
+
+    @http.mount(path: "/{org}/teams")
+    @openapi.mount(from: blood_tickets.teams.Api.operations)
+    fn teams(org: u64, mut r: http.At<blood_tickets.teams.Api.Routes>) -> http.Response
+
+    @http.mount(path: "/{org}/projects")
+    @openapi.mount(from: blood_tickets.projects.Api.operations)
+    fn projects(org: u64, mut r: http.At<blood_tickets.projects.Api.Routes>) -> http.Response
+}

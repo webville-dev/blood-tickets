@@ -1,0 +1,31 @@
+namespace blood_tickets.members
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Member {
+    org_id: u64,
+    user: blood_tickets.users.Person,
+    email: str,
+    role: blood_tickets.access.Role,
+    @openapi.Schema(format: "date-time") joined_at: str,
+}
+
+@derive(Copy, std.Json, openapi.Schema, validate.Rules)
+pub struct Update { role: blood_tickets.access.Role }
+
+@derive(http.Query, openapi.Params)
+pub struct Filter {
+    /// Part of a name or email.
+    q: Option<str>,
+    role: Option<blood_tickets.access.Role>,
+}
+
+/// The org would be left without an owner.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 409)
+pub struct LastOwner {}
+
+/// Only an owner can add or remove an owner.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 403)
+pub struct NotAnOwner {}

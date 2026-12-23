@@ -1,0 +1,27 @@
+/// A role is only a set of permissions, so code should check for a
+/// permission and never for a role.
+namespace blood_tickets.access
+
+@derive(Copy, Eq, Show, std.Json, openapi.Schema, openapi.Param)
+@std.Json(rename_all: "SCREAMING_SNAKE_CASE")
+pub enum Role { Owner, Admin, Member }
+
+pub fn Role.permissions(role: Role) -> Vec<Permission> {
+    match role {
+        .Owner => Permission.all(),
+        .Admin => [p for p in Permission.all() if p != Permission.OrgsDelete],
+        .Member => [
+            .OrgsRead, .MembersRead, .TeamsRead, .ProjectsRead,
+            .TicketsRead, .TicketsCreate, .TicketsUpdate,
+            .CommentsRead, .CommentsCreate,
+        ],
+    }
+}
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+pub struct RoleDetail { role: Role, permissions: Vec<Permission> }
+
+pub fn RoleDetail.all() -> Vec<RoleDetail> {
+    let roles: Vec<Role> = [.Owner, .Admin, .Member]
+    [RoleDetail { role, permissions: role.permissions() } for role in roles]
+}

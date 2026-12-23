@@ -1,0 +1,13 @@
+namespace blood_tickets.projects
+
+/// The project named in the URL.
+pub service Current {
+    fn get() -> Project
+    /// The same, unless it is archived. Ask for this one before changing anything in it.
+    fn open() -> Project fails { Archived }
+}
+
+pub layer Scope(project: Project): Current {
+    fn get() -> Project { project.clone() }
+    fn open() -> Project fails { Archived } { if project.archived_at.is_some() { fail Archived {} } else { project.clone() } }
+}

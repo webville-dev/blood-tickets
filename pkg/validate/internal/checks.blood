@@ -1,0 +1,172 @@
+/// What derived code calls. Not for apps to use directly.
+namespace validate.internal
+
+/// A value with a size to compare. An absent one passes every rule.
+pub trait Number { fn number(x: Self) -> Option<i64> }
+impl Number for u8 { fn number(x: u8) -> Option<i64> { .Some(x.to_i64()) } }
+impl Number for u16 { fn number(x: u16) -> Option<i64> { .Some(x.to_i64()) } }
+impl Number for u32 { fn number(x: u32) -> Option<i64> { .Some(x.to_i64()) } }
+impl Number for i8 { fn number(x: i8) -> Option<i64> { .Some(x.to_i64()) } }
+impl Number for i16 { fn number(x: i16) -> Option<i64> { .Some(x.to_i64()) } }
+impl Number for i32 { fn number(x: i32) -> Option<i64> { .Some(x.to_i64()) } }
+impl Number for i64 { fn number(x: i64) -> Option<i64> { .Some(x) } }
+/// Limits are `i64`, so anything larger only has to stay larger than them.
+impl Number for u64 { fn number(x: u64) -> Option<i64> { .Some(if x > I64_MAX { i64.MAX } else { x.to_i64() }) } }
+impl<T: Number> Number for Option<T> { fn number(x: Option<T>) -> Option<i64> { match x { .Some(v) => Number.number(v), .None => .None } } }
+impl<T: Number> Number for std.FieldPatch<T> { fn number(x: std.FieldPatch<T>) -> Option<i64> { match x { .Set { value } => Number.number(value), _ => .None } } }
+
+priv const I64_MAX: u64 = 9223372036854775807
+
+pub trait Text { fn text(x: Self) -> Option<str> }
+impl Text for str { fn text(x: str) -> Option<str> { .Some(x.clone()) } }
+impl<T: Text> Text for Option<T> { fn text(x: Option<T>) -> Option<str> { match x { .Some(v) => Text.text(v), .None => .None } } }
+impl<T: Text> Text for std.FieldPatch<T> { fn text(x: std.FieldPatch<T>) -> Option<str> { match x { .Set { value } => Text.text(value), _ => .None } } }
+
+/// A value that says it was sent as `null`.
+pub trait Clearable { fn is_cleared(x: Self) -> bool }
+impl<T> Clearable for std.FieldPatch<T> { fn is_cleared(x: std.FieldPatch<T>) -> bool { x.is_clear() } }
+impl<T: Clearable> Clearable for Option<T> { fn is_cleared(x: Option<T>) -> bool { match x { .Some(v) => Clearable.is_cleared(v), .None => false } } }
+
+pub fn not_null<T: Clearable>(mut p: validate.Problems, x: T, field: str, message: str) {
+    if Clearable.is_cleared(x) { say(mut p, field, message, "can't be null") }
+}
+
+priv fn say(mut p: validate.Problems, field: str, custom: str, usual: str) { p.add(field, if custom == "" { usual } else { custom }) }
+
+pub fn min<T: Number>(mut p: validate.Problems, x: T, n: i64, field: str, message: str) {
+    if Number.number(x) is .Some(v) { if v < n { say(mut p, field, message, "must be at least ${n}") } }
+}
+
+pub fn max<T: Number>(mut p: validate.Problems, x: T, n: i64, field: str, message: str) {
+    if Number.number(x) is .Some(v) { if v > n { say(mut p, field, message, "must be at most ${n}") } }
+}
+
+pub fn min_length<T: Text>(mut p: validate.Problems, x: T, n: i64, field: str, message: str) {
+    if Text.text(x) is .Some(v) { if letters(v) < n { say(mut p, field, message, if n == 1 { "can't be empty" } else { "must have at least ${n} characters" }) } }
+}
+
+pub fn max_length<T: Text>(mut p: validate.Problems, x: T, n: i64, field: str, message: str) {
+    if Text.text(x) is .Some(v) { if letters(v) > n { say(mut p, field, message, "must have at most ${n} characters") } }
+}
+
+pub fn email<T: Text>(mut p: validate.Problems, x: T, field: str, message: str) {
+    if Text.text(x) is .Some(v) { if !is_email(v) { say(mut p, field, message, "must be an email address") } }
+}
+
+pub fn has_text<T: Text>(x: T) -> bool { Text.text(x).is_some() }
+pub fn text_of<T: Text>(x: T) -> str { Text.text(x) ?? "" }
+
+/// Reports what an app's own rule found, unless that is nothing.
+pub fn refuse(mut p: validate.Problems, field: str, message: str, problem: str) {
+    if problem != "" { say(mut p, field, message, problem) }
+}
+
+priv fn letters(s: str) -> i64 {
+    let n: i64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// One `@` with something before it and a dotted domain after it. Only sending to an address
+/// proves it exists.
+priv fn is_email(s: str) -> bool {
+    let at: Option<u64> = .None
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c <= ' ' { return false }
+        if c == '@' {
+            if at.is_some() { return false }
+            at = .Some(i)
+        }
+    }
+    let .Some(a) = at else { return false }
+    if a == 0 || a + 1 >= s.len() { return false }
+    let domain = s[a + 1..s.len()]
+    domain.contains(".") && !domain.contains("..") && domain.byte(0) != '.' && domain.byte(domain.len() - 1) != '.'
+}
+
+pub fn is_object(c: std.json.Cursor) -> bool { is_kind(c, .Object) }
+
+priv fn is_kind(c: std.json.Cursor, kind: std.json.Kind) -> bool {
+    try { c.kind()? == kind } catch { std.json.Bad { .. } => false }
+}
+
+/// What a field is meant to hold, where the decoder would only give the name of a Blood type.
+@derive(Copy, Eq)
+pub enum Holds { Value, Choice, List, Object }
+
+/// One field of a body that didn't decode, or `None` with a problem when it is missing or the
+/// wrong type.
+pub fn read<T: std.Json>(c: std.json.Cursor, field: str, holds: Holds, required: bool, mut p: validate.Problems) -> Option<T> {
+    let found = try { c.get_field(field)? } catch { std.json.Bad { .. } => .None }
+    let .Some(v) = found else {
+        if required { p.add(field, "is required") }
+        return .None
+    }
+    try { .Some(v.decode<T>()?) } catch {
+        std.json.Bad { field: inner, expected, .. } => {
+            wrong_type(v, field, inner, expected, holds, mut p)
+            .None
+        }
+    }
+}
+
+priv fn wrong_type(v: std.json.Cursor, field: str, inner: Option<str>, expected: str, holds: Holds, mut p: validate.Problems) {
+    match holds {
+        .Value => p.add(field, "must be ${friendly(expected)}"),
+        .Choice => p.add(field, "must be one of the allowed values"),
+        .List => p.add(field, if is_kind(v, .Array) { "has an item that isn't ${friendly(expected)}" } else { "must be a list" }),
+        .Object => if !is_kind(v, .Object) {
+            p.add(field, "must be an object")
+        } else {
+            p.add(if inner is .Some(name) { "${field}.${name}" } else { field.clone() }, "must be ${friendly(expected)}")
+        },
+    }
+}
+
+/// A field with rules of its own, so its problems are found too.
+pub fn read_nested<T: std.Json + validate.Rules>(c: std.json.Cursor, field: str, holds: Holds, required: bool, mut p: validate.Problems) {
+    let before = p.list.len()
+    if (try { c.get_field(field)? } catch { std.json.Bad { .. } => .None }) is .Some(v) {
+        let depth = p.enter(field)
+        validate.Rules.inspect<T>(v, mut p)
+        p.leave(depth)
+    }
+    if p.list.len() == before { let _ = read<T>(c, field, holds, required, mut p) }
+}
+
+pub fn check_nested<T: validate.Rules>(x: T, field: str, mut p: validate.Problems) {
+    let depth = p.enter(field)
+    let before = p.list.len()
+    validate.Rules.check<T>(x, mut p)
+    if p.list.len() == before { validate.Rules.together<T>(x, mut p) }
+    p.leave(depth)
+}
+
+/// A list whose items have rules.
+pub fn inspect_list<T: std.Json + validate.Rules>(c: std.json.Cursor, mut p: validate.Problems) {
+    let items = c
+    let i: u64 = 0
+    while (try { items.next_elem()? } catch { std.json.Bad { .. } => .None }) is .Some(item) {
+        let before = p.list.len()
+        let depth = p.enter("${i}")
+        validate.Rules.inspect<T>(item, mut p)
+        p.leave(depth)
+        if p.list.len() == before {
+            let _ = try { let _ = item.decode<T>()? } catch { std.json.Bad { expected, .. } => p.add("${i}", if is_object(item) { "must be ${friendly(expected)}" } else { "must be an object" }) }
+        }
+        i += 1
+    }
+}
+
+/// The type the decoder wanted, in words for whoever sent the body.
+pub fn friendly(expected: str) -> str {
+    match expected {
+        "str" => "text",
+        "bool" => "true or false",
+        "f32" | "f64" => "a number",
+        "u8" | "u16" | "u32" | "u64" => "a whole number, zero or more",
+        "i8" | "i16" | "i32" | "i64" => "a whole number",
+        _ => "valid",
+    }
+}

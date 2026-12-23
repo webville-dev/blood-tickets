@@ -1,0 +1,11 @@
+/// Tickets API: orgs, teams, projects and tickets, to see how Blood routes HTTP.
+Package {
+    name: "blood-tickets"
+    src: "."
+    entry: "blood_tickets.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "openapi", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "validate", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

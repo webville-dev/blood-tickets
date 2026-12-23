@@ -1,0 +1,74 @@
+namespace openapi.internal
+
+/// `app.teams.New` is `TeamsNew`. `app.teams.Team` stays `Team`, because it already says teams.
+pub fn component_name(path: str) -> str {
+    let parts = segments(path)
+    let name = parts[parts.len() - 1].clone()
+    if parts.len() < 3 { return name }
+    let feature = pascal(parts[parts.len() - 2])
+    if starts_with(name, singular(feature)) { return name }
+    "${feature}${name}"
+}
+
+/// `Page` of `Ticket` is `TicketPage`. `schema` is what the `Ticket` is described as.
+pub fn generic_name(schema: str, name: str) -> str { "${pascal(described(schema))}${name}" }
+
+pub fn joined(path: str, name: str) -> str { "${path}<${name}>" }
+
+/// The name in a reference, or the type of a plain value.
+priv fn described(schema: str) -> str {
+    let words = std.text.split(schema, "\"")
+    if words.len() < 4 { return "Any" }
+    let parts = std.text.split(words[3], "/")
+    parts[parts.len() - 1].clone()
+}
+
+/// `app.teams.Api` is `teams`. A service in the app's own namespace has no group.
+pub fn group_name(path: str) -> str {
+    let parts = segments(path)
+    if parts.len() < 3 { "" } else { parts[parts.len() - 2].clone() }
+}
+
+priv fn segments(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '.' {
+            out.push(path[start..i].clone())
+            start = i + 1
+        }
+    }
+    out.push(path[start..path.len()].clone())
+    out
+}
+
+priv fn pascal(name: str) -> str {
+    let out: str = ""
+    let up = true
+    for i in 0..name.len() {
+        let c = name[i..i + 1].clone()
+        if c == "_" {
+            up = true
+        } else {
+            out.push(if up { upper(c) } else { c })
+            up = false
+        }
+    }
+    out
+}
+
+priv fn singular(word: str) -> str {
+    let n = word.len()
+    if n > 3 && word[n - 3..n] == "ies" { return "${word[0..n - 3]}y" }
+    if n > 1 && word.byte(n - 1) == 's' { return word[0..n - 1].clone() }
+    word.clone()
+}
+
+priv fn starts_with(text: str, start: str) -> bool { text.len() >= start.len() && text[0..start.len()] == start }
+
+priv fn upper(c: str) -> str {
+    let small = "abcdefghijklmnopqrstuvwxyz"
+    let big = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for i in 0..26 { if small[i..i + 1] == c { return big[i..i + 1].clone() } }
+    c.clone()
+}

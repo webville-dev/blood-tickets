@@ -1,0 +1,66 @@
+namespace blood_tickets.tickets
+
+pub layer Live: Api needs { blood_tickets.projects.Current, blood_tickets.orgs.Current } {
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Ticket> {
+        paging.of(filter.apply([blood_tickets.projects.Current.get().id]))
+    }
+
+    fn create(move input: validate.Input<New>) -> Ticket fails { blood_tickets.projects.Archived, http.Answered } {
+        let new = input.valid()?
+        let project = blood_tickets.projects.Current.open()?
+        Ticket {
+            id: blood_tickets.dummy.NEW_ID,
+            project_id: project.id,
+            number: 100,
+            key: "${project.key}-100",
+            title: new.title.clone(),
+            description: new.description.clone(),
+            status: new.status,
+            priority: new.priority,
+            reporter: blood_tickets.users.current().as_person(),
+            assignee: match new.assignee_id { .Some(user) => .Some(assignable(user)?), .None => .None },
+            due_on: new.due_on.clone(),
+            created_at: blood_tickets.dummy.NOW,
+            updated_at: blood_tickets.dummy.NOW,
+        }
+    }
+
+    fn get(number: u32) -> Ticket fails { std.NotFound } { find(blood_tickets.projects.Current.get().id, number)? }
+
+    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, blood_tickets.projects.Archived, http.Answered } {
+        let changes = input.valid()?
+        let found = find(blood_tickets.projects.Current.open()?.id, number)?
+        if changes.title is .Set { value } { found.title = value.clone() }
+        changes.description.clone().apply(mut found.description)
+        if changes.status is .Set { value } { found.status = value }
+        if changes.priority is .Set { value } { found.priority = value }
+        match changes.assignee_id {
+            .Set { value } => { found.assignee = .Some(assignable(value)?) },
+            .Clear => { found.assignee = .None },
+            .Unchanged => (),
+        }
+        changes.due_on.clone().apply(mut found.due_on)
+        found.updated_at = blood_tickets.dummy.NOW
+        found
+    }
+
+    fn delete(number: u32) -> () fails { std.NotFound, blood_tickets.projects.Archived } {
+        let _ = find(blood_tickets.projects.Current.open()?.id, number)?
+    }
+
+    fn history(number: u32, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Event> fails { std.NotFound } {
+        let ticket = find(blood_tickets.projects.Current.get().id, number)?
+        paging.of(events(ticket))
+    }
+
+    fn comments(number: u32, mut r: http.At<blood_tickets.comments.Api.Routes>) -> http.Response {
+        let ticket = find(blood_tickets.projects.Current.get().id, number) ?? return http.Response.status_problem(404)
+        provide { Scope(ticket.id), blood_tickets.comments.Live } { blood_tickets.comments.Api.handle(mut r) }
+    }
+}
+
+/// Someone a ticket can be given to: anyone in the org.
+priv fn assignable(user: u64) -> blood_tickets.users.Person needs { blood_tickets.orgs.Current } fails { http.Answered } {
+    if !blood_tickets.members.exists(blood_tickets.orgs.Current.id(), user) { fail validate.reject("assigneeId", "isn't in this org") }
+    blood_tickets.users.person(user)
+}

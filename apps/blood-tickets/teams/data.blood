@@ -1,0 +1,21 @@
+namespace blood_tickets.teams
+
+priv fn all() -> Vec<Team> {
+    [
+        Team { id: 1, org_id: 1, name: "Platform", created_at: blood_tickets.dummy.SEEDED },
+        Team { id: 2, org_id: 1, name: "Mobile", created_at: blood_tickets.dummy.SEEDED },
+        Team { id: 3, org_id: 2, name: "Research", created_at: blood_tickets.dummy.SEEDED },
+    ]
+}
+
+pub fn find(org: u64, id: u64) -> Team fails { std.NotFound } {
+    all().find({ t => t.id == id && t.org_id == org }) ?? fail std.NotFound {}
+}
+
+pub fn exists(org: u64, id: u64) -> bool { all().any({ t => t.id == id && t.org_id == org }) }
+
+priv fn all_members() -> Vec<Member> { [on(1, 1), on(1, 2), on(2, 2), on(3, 1)] }
+
+priv fn on(team: u64, user: u64) -> Member {
+    Member { team_id: team, user: blood_tickets.users.person(user), added_at: blood_tickets.dummy.SEEDED }
+}

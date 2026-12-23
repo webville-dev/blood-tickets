@@ -1,0 +1,44 @@
+namespace blood_tickets.auth
+
+pub layer Live: Api {
+    fn sign_up(move input: validate.Input<SignUp>) -> Session fails { http.Answered } {
+        let account = input.valid()?
+        if blood_tickets.users.has_email(account.email) { fail validate.reject("email", "already has an account") }
+        if account.invitation_token is .Some(token) {
+            if token != blood_tickets.dummy.INVITATION_TOKEN { fail validate.reject("invitationToken", "isn't a working invitation") }
+        }
+        session(blood_tickets.users.User {
+            id: blood_tickets.dummy.NEW_ID, email: account.email.clone(), email_verified: false, name: account.name.clone(),
+            avatar_url: .None, created_at: blood_tickets.dummy.NOW,
+        })
+    }
+
+    fn login(move input: validate.Input<Login>) -> Session fails { WrongLogin, http.Answered } {
+        let given = input.valid()?
+        let user = blood_tickets.users.current()
+        if given.email != user.email || given.password != blood_tickets.dummy.PASSWORD { fail WrongLogin {} }
+        session(user)
+    }
+
+    fn logout() -> () { () }
+
+    fn forgot_password(move input: validate.Input<ForgotPassword>) -> () fails { http.Answered } {
+        let _ = input.valid()?
+    }
+
+    fn reset_password(move input: validate.Input<ResetPassword>) -> () fails { LinkExpired, http.Answered } {
+        if input.valid()?.token != blood_tickets.dummy.EMAIL_TOKEN { fail LinkExpired {} }
+    }
+
+    fn verify_email(move input: validate.Input<VerifyEmail>) -> () fails { LinkExpired, http.Answered } {
+        if input.valid()?.token != blood_tickets.dummy.EMAIL_TOKEN { fail LinkExpired {} }
+    }
+
+    fn resend_verification() -> () fails { AlreadyVerified } {
+        if blood_tickets.users.current().email_verified { fail AlreadyVerified {} }
+    }
+}
+
+priv fn session(user: blood_tickets.users.User) -> Session {
+    Session { token: "dummy-token", expires_at: "2027-01-22T09:00:00Z", user: user.clone() }
+}

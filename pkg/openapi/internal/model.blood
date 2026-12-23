@@ -1,0 +1,52 @@
+/// What derived code calls. Not for apps to use directly.
+namespace openapi.internal
+
+pub struct Input {
+    pub name: str,
+    pub schema: str,
+    /// Whether it is a struct of query values; `schema` is then a list of finished parameters.
+    pub is_query: bool = false,
+}
+
+/// A status a route can fail with; 0 is one only known while running.
+pub struct Failure { pub status: u16, pub doc: str = "" }
+
+/// How a route's success is answered.
+@derive(Copy, Eq)
+pub enum Answer { Empty, Text, Json, Any }
+
+pub struct Operation {
+    pub id: str,
+    /// The service function's name, to match against `http`'s contract.
+    pub function: str,
+    pub doc: str,
+    pub answer: Answer,
+    pub response: str,
+    pub inputs: Vec<Input>,
+    pub failures: Vec<Failure>,
+    pub permission: str,
+    pub invalid_body: str,
+}
+
+pub struct Property {
+    /// Its name in Blood, and in JSON.
+    pub name: str,
+    pub wire: str = "",
+    pub schema: str,
+    pub doc: str,
+    pub required: bool,
+    pub keywords: str = "",
+}
+
+pub struct Component {
+    pub name: str,
+    /// The type's full name, which tells a repeat from a clash.
+    pub path: str,
+    pub doc: str,
+    pub properties: Vec<Property> = [],
+    /// Values of an enum; empty for an object.
+    pub values: Vec<str> = [],
+    /// Finished schemas of an enum that carries data; empty for anything else.
+    pub variants: Vec<str> = [],
+    pub has_rules: bool = false,
+}

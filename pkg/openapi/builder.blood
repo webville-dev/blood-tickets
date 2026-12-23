@@ -1,0 +1,68 @@
+namespace openapi
+
+/// What the derives collect from an API, for [[document]] to write out. Its fields belong to
+/// `openapi.internal`; other packages add to it with the functions below.
+pub struct Builder {
+    pub operations: Vec<openapi.internal.Operation> = [],
+    pub components: Vec<openapi.internal.Component> = [],
+    /// Properties and enum values read so far for the components still being defined.
+    pub pending: Vec<openapi.internal.Property> = [],
+    /// Path parameters of the mounts around the service being read.
+    pub outer: Vec<openapi.internal.Input> = [],
+    /// Parameters and failures of the operation being read.
+    pub inputs: Vec<openapi.internal.Input> = [],
+    pub failures: Vec<openapi.internal.Failure> = [],
+    pub invalid_body: str = "",
+    /// The first mistake found, or empty.
+    pub problem: str = "",
+}
+
+/// Whether a type is in the document and has no rules on it yet. `path` is its full name. Ask
+/// before [[Builder.constrain]], so a type used twice, or inside itself, gets its rules once.
+pub fn Builder.begin_rules(mut b: Builder, path: str) -> bool {
+    for c in mut b.components {
+        if c.path == path && !c.has_rules {
+            c.has_rules = true
+            return true
+        }
+    }
+    false
+}
+
+/// Adds JSON Schema keywords (`"minLength":3`) to one field of a type. `field` is its name in
+/// Blood. This is how a validation package puts its rules in the document.
+pub fn Builder.constrain(mut b: Builder, path: str, field: str, keywords: str) {
+    for c in mut b.components {
+        if c.path != path { continue }
+        for p in mut c.properties {
+            if p.name != field { continue }
+            // A refined type may have put its own rule there.
+            if p.keywords != "" { p.keywords.push(",") }
+            p.keywords.push(keywords)
+        }
+    }
+}
+
+/// Says that one field of a type can be left out but never `null`.
+pub fn Builder.never_null(mut b: Builder, path: str, field: str) {
+    for c in mut b.components {
+        if c.path == path { for p in mut c.properties { if p.name == field { p.schema = openapi.internal.not_null(p.schema) } } }
+    }
+}
+
+/// Every permission a route asks for, so a test can check that they exist.
+pub fn Builder.permissions(b: Builder) -> Vec<str> { [o.permission.clone() for o in b.operations if o.permission != ""] }
+
+/// What a field of a type is called in JSON, or `""` when it isn't in the document.
+pub fn Builder.wire_name(b: Builder, path: str, field: str) -> str {
+    for c in b.components {
+        if c.path == path { for p in c.properties { if p.name == field { return p.wire.clone() } } }
+    }
+    ""
+}
+
+/// Records a mistake, for [[check]] to return. Only the first is kept.
+pub fn Builder.report(mut b: Builder, problem: str) { if b.problem == "" { b.problem = problem.clone() } }
+
+/// Sets the schema of the 422 this operation's body can be answered with.
+pub fn Builder.rejects_with(mut b: Builder, schema: str) { b.invalid_body = schema.clone() }

@@ -1,0 +1,32 @@
+namespace validate.internal
+
+pub fn begin_rules(mut b: openapi.Builder, path: str) -> bool { b.begin_rules(path) }
+
+/// `name` is what the rules call the field, which has to be its name in JSON.
+pub fn describe_field(mut b: openapi.Builder, path: str, field: str, name: str, keywords: str) {
+    let wire = b.wire_name(path, field)
+    if wire != name {
+        b.report("validate calls `${path}.${field}` `${name}`, but it is `${wire}` in JSON; set `name` or `rename_all` in its `@validate.Rules`")
+    }
+    if keywords != "" { b.constrain(path, field, keywords) }
+}
+
+pub fn describe_not_null(mut b: openapi.Builder, path: str, field: str) { b.never_null(path, field) }
+
+/// `leaves_on` is `leavesOn`.
+pub fn camel_case(name: str) -> str {
+    let out: Vec<u8> = []
+    let up = false
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '_' {
+            up = true
+        } else {
+            out.push(if up && c >= 'a' && c <= 'z' { c - 32 } else { c })
+            up = false
+        }
+    }
+    std.text.from_utf8(out) ?? name.clone()
+}
+
+pub fn describe_nested<T: validate.Rules>(mut b: openapi.Builder) { validate.Rules.describe<T>(mut b) }

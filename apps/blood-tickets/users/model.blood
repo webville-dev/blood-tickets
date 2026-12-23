@@ -1,0 +1,38 @@
+namespace blood_tickets.users
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct User {
+    id: u64,
+    email: str,
+    email_verified: bool,
+    name: str,
+    @openapi.Schema(format: "uri") avatar_url: Option<str>,
+    @openapi.Schema(format: "date-time") created_at: str,
+}
+
+/// What other people see of a user.
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+@openapi.Schema(name: "Person")
+pub struct Person {
+    id: u64,
+    name: str,
+    @openapi.Schema(format: "uri") avatar_url: Option<str>,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+@std.Json(rename_all: "camelCase")
+@validate.Rules(rename_all: "camelCase")
+pub struct Update {
+    @validate.Rules(not_null: true, min_length: 1, max_length: 100) name: std.FieldPatch<str> = .Unchanged,
+    @openapi.Schema(format: "uri") @validate.Rules(max_length: 2000) avatar_url: std.FieldPatch<str> = .Unchanged,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+@std.Json(rename_all: "camelCase")
+@validate.Rules(rename_all: "camelCase")
+pub struct ChangePassword {
+    @validate.Rules(min_length: 1) current_password: str,
+    @validate.Rules(min_length: 12, max_length: 200) new_password: str,
+}

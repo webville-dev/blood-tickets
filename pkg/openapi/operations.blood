@@ -1,0 +1,171 @@
+namespace openapi
+
+/// `@openapi.group(name: "people")` on a service: the first part of its operation ids, instead of
+/// its namespace.
+pub trait group {}
+/// `@openapi.operation(id: "people.find", permission: "people.read")` on a route. `id` is its whole
+/// operation id. `permission` is what the caller needs, and adds a 403; checking it is up to the app.
+pub trait operation {}
+/// `@openapi.mount(from: app.teams.Api.operations)` next to `@http.mount`: where its routes are.
+pub trait mount {}
+
+/// Derive it on a service beside `http.Api`. A route's id is its feature and function, so `list` in
+/// `app.teams` is `teams.list`.
+///
+/// Adds `Api.description()`, for [[document]], and `Api.operations`, for `@openapi.mount`.
+@deriver(openapi.derive_operations, outputs: ["fn {T}.operations", "fn {T}.description"], uses: [
+    openapi.group, openapi.operation, openapi.mount, openapi.Schema, openapi.ParamSchema, openapi.Params, openapi.Failure, openapi.Builder,
+    openapi.internal.new_builder, openapi.internal.input, openapi.internal.query_input, openapi.internal.enter,
+    openapi.internal.leave, openapi.internal.operation, openapi.internal.Answer,
+])
+pub trait Operations {}
+
+priv fn type_path(s: std.meta.Schema, ty: std.meta.Ty) -> str {
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Named { def, .. } => std.meta.def_info(s, def).path.clone(),
+        _ => "",
+    }
+}
+
+/// A text argument of `@openapi.group` or `@openapi.operation`, which take the `known` ones.
+priv fn override_of(attrs: Vec<std.meta.Attr>, marker: std.meta.Def, known: Vec<str>, key: str, usual: str, owner: str) -> str fails { std.meta.Refused } {
+    for a in attrs {
+        if a.by.id != marker.id { continue }
+        for arg in a.args {
+            if !known.contains(arg.key) { fail std.meta.Refused { field: owner.clone(), reason: "unknown key `${arg.key}`; expected ${std.text.join(known, " or ")}" } }
+        }
+        return std.meta.attr_str(a.args, key, usual)?
+    }
+    usual.clone()
+}
+
+/// Whether this parameter is a struct of query values.
+priv fn is_query_struct(s: std.meta.Schema, op: std.meta.OpSig, param: str) -> bool {
+    op.attrs.any({ a => std.meta.def_info(s, a.by).path == "http.query_struct" && a.args.any({ arg => arg.key == param }) })
+}
+
+/// Whether `http` reads this parameter from the body, by the same rules it uses.
+priv fn is_body(s: std.meta.Schema, op: std.meta.OpSig, param: str) -> bool {
+    let writes = false
+    for a in op.attrs {
+        let by = std.meta.def_info(s, a.by).path
+        for arg in a.args {
+            if arg.key == param {
+                if by == "http.body" || by == "http.form" || by == "http.raw_body" { return true }
+                if by == "http.query_params" || by == "http.headers" || by == "http.cookies" { return false }
+            }
+            if arg.key == "path" && arg.value is std.meta.AttrValue.Str { value } {
+                if value.contains("{${param}}") { return false }
+            }
+        }
+        if by == "http.post" || by == "http.put" || by == "http.patch" { writes = true }
+    }
+    writes
+}
+
+@budget(max_steps: 4000000)
+pub fn derive_operations(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let group_marker = std.meta.declared_use(s, "openapi.group")?
+    let operation_marker = std.meta.declared_use(s, "openapi.operation")?
+    let mount_marker = std.meta.declared_use(s, "openapi.mount")?
+    let schema_trait = std.meta.declared_use(s, "openapi.Schema")?
+    let param_trait = std.meta.declared_use(s, "openapi.ParamSchema")?
+    let builder_def = std.meta.declared_use(s, "openapi.Builder")?
+    let new_builder = std.meta.declared_use(s, "openapi.internal.new_builder")?
+    let input = std.meta.declared_use(s, "openapi.internal.input")?
+    let query_input = std.meta.declared_use(s, "openapi.internal.query_input")?
+    let query_trait = std.meta.declared_use(s, "openapi.Params")?
+    let failure_trait = std.meta.declared_use(s, "openapi.Failure")?
+    let enter = std.meta.declared_use(s, "openapi.internal.enter")?
+    let leave = std.meta.declared_use(s, "openapi.internal.leave")?
+    let operation = std.meta.declared_use(s, "openapi.internal.operation")?
+    let answer_def = std.meta.declared_use(s, "openapi.internal.Answer")?
+
+    let info = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Service { ops, attrs, .. } = info.shape else {
+        fail std.meta.Refused { field: "", reason: "openapi.Operations can only be derived for a service" }
+    }
+    let group = override_of(attrs, group_marker, ["name"], "name", openapi.internal.group_name(info.path), "")?
+
+    let b = std.meta.builder(s)
+    let text = std.meta.push_ty(mut b, std.meta.TyNode.Str)
+    let builder_ty = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: builder_def, args: [] })
+    let out = std.meta.param(mut b, 0)
+    let body = std.meta.unit(mut b)
+    for op in ops {
+        let name = op.sig.name.clone()
+        let child: Option<std.meta.Ty> = .None
+        for p in op.sig.params {
+            if std.meta.instance_item(s, p.ty, "http.At") is .Some(routes) { child = .Some(routes) }
+        }
+        for p in op.sig.params {
+            if std.meta.instance_item(s, p.ty, "http.At") is .Some(_) { continue }
+            let param = p.name.clone()
+            let ty = p.ty
+            if type_path(s, ty) == "http.Request" { continue }
+            if is_query_struct(s, op, param) {
+                body = quote { $body; { let t: $(text) = $(query_trait).parameters::<$(ty)>(mut $out); $query_input(mut $out, $param, t) } }
+            } else if child.is_none() && is_body(s, op, param) {
+                body = quote { $body; { let t: $(text) = $(schema_trait).schema::<$(ty)>(mut $out); $input(mut $out, $param, t) } }
+            } else {
+                body = quote { $body; { let t: $(text) = $(param_trait).describe::<$(ty)>(mut $out); $input(mut $out, $param, t) } }
+            }
+        }
+
+        if child is .Some(routes) {
+            let routes_path = type_path(s, routes)
+            let service = routes_path[0..routes_path.len() - ".Routes".len()].clone()
+            let from: Option<std.meta.Def> = .None
+            for a in op.attrs { if a.by.id == mount_marker.id { from = std.meta.attr_fn(a.args, "from")? } }
+            let .Some(describe) = from else {
+                fail std.meta.Refused { field: name, reason: "`${op.sig.name}` mounts another service; add `@openapi.mount(from: ${service}.operations)`" }
+            }
+            let named = std.meta.def_info(s, describe).path
+            if named != "${service}.operations" {
+                fail std.meta.Refused { field: name, reason: "`${op.sig.name}` mounts `${service}`, but its `@openapi.mount` names `${named}`" }
+            }
+            body = quote { $body; { let depth: u64 = $enter(mut $out); $describe(mut $out); $leave(mut $out, depth) } }
+            continue
+        }
+
+        for e in op.sig.fails {
+            let error = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: e, args: [] })
+            body = quote { $body; $(failure_trait).answers::<$(error)>(mut $out) }
+        }
+
+        let settings: Vec<str> = ["id", "permission"]
+        let permission = override_of(op.attrs, operation_marker, settings, "permission", "", name)?
+        let id = override_of(op.attrs, operation_marker, settings, "id", if group == "" { name.clone() } else { "${group}.${name}" }, name)?
+        let doc = op.doc.clone()
+        let result = op.sig.return_type
+        if std.meta.instance_item(s, result, "http.With") is .Some(inner) { result = inner }
+        let node = std.meta.ty_node(s, result)
+        let kind = if node is std.meta.TyNode.Unit { "Empty" }
+            else if node is std.meta.TyNode.Str { "Text" }
+            else if type_path(s, result) == "http.Response" { "Any" }
+            else { "Json" }
+        let answer = std.meta.enum_unit(mut b, answer_def, kind)
+        if kind == "Empty" || kind == "Any" {
+            body = quote { $body; $operation(mut $out, $id, $permission, $name, $doc, $answer, "") }
+        } else {
+            body = quote { $body; { let t: $(text) = $(schema_trait).schema::<$(result)>(mut $out); $operation(mut $out, $id, $permission, $name, $doc, $answer, t) } }
+        }
+    }
+
+    let unit_ty = std.meta.push_ty(mut b, std.meta.TyNode.Unit)
+    let all = std.meta.local(mut b, "all")
+    let operations = std.meta.emitted_def(0)
+    let description = std.meta.push_expr(mut b, std.meta.ExprNode.Let {
+        name: "all", ty: builder_ty, value: quote { $new_builder() }, body: quote { $operations(mut $all); $all },
+    })
+    std.meta.items(b, [
+        std.meta.Item.Fn {
+            name: "${info.name}.operations",
+            params: [std.meta.ParamSig { name: "b", ty: builder_ty, convention: .Inout, attrs: [], refined: .None }],
+            return_type: unit_ty, needs: [], overflow: .Default, body,
+        },
+        std.meta.Item.Fn {
+            name: "${info.name}.description", params: [], return_type: builder_ty, needs: [], overflow: .Default, body: description,
+        },
+    ])
+}

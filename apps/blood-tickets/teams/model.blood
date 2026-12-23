@@ -1,0 +1,20 @@
+namespace blood_tickets.teams
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Team { id: u64, org_id: u64, name: str, @openapi.Schema(format: "date-time") created_at: str }
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct New { @validate.Rules(min_length: 1, max_length: 100) name: str }
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct Update { @validate.Rules(not_null: true, min_length: 1, max_length: 100) name: std.FieldPatch<str> = .Unchanged }
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Member { team_id: u64, user: blood_tickets.users.Person, @openapi.Schema(format: "date-time") added_at: str }
+
+/// The team still has projects. Move or delete them first.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 409)
+pub struct HasProjects {}

@@ -1,0 +1,36 @@
+namespace openapi
+
+pub struct Info {
+    pub title: str,
+    pub version: str,
+    /// Whether routes need `Authorization: Bearer ..` unless they say `public: true`.
+    pub bearer: bool = false,
+}
+
+/// The OpenAPI 3.1 document, as JSON. Keep it in a `const` and it is written while the app compiles:
+///
+///     pub const SPEC: str = openapi.document(
+///         openapi.Info { title: "Tickets", version: "1.0.0" }, Api.contract(), Api.description(),
+///     )
+///
+/// A mistake in the API then stops the build. [[check]] says which one.
+pub fn document(info: Info, contract: http.ApiContract, b: Builder) -> str {
+    let _ = sound(check(contract, b))
+    openapi.internal.render(info, contract, b)
+}
+
+/// What is wrong with the API's description, or an empty string. Assert that it is empty in a test,
+/// because a failed build only says `requires_violation`.
+pub fn check(contract: http.ApiContract, b: Builder) -> str {
+    if b.problem != "" { return b.problem.clone() }
+    if contract.endpoints.len() != b.operations.len() {
+        return "http has ${contract.endpoints.len()} routes but openapi found ${b.operations.len()}"
+    }
+    for i in 0..b.operations.len() {
+        if contract.endpoints[i].operation != b.operations[i].function { return "http and openapi disagree on the route `${b.operations[i].id}`" }
+    }
+    ""
+}
+
+/// No route is described twice, left out or named like another. See [[check]].
+priv fn sound(problem: str) -> bool requires problem == "" { true }

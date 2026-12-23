@@ -1,0 +1,64 @@
+namespace blood_tickets.projects
+
+pub layer Live: Api needs { blood_tickets.orgs.Current } {
+    fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Project> {
+        let org = blood_tickets.orgs.Current.id()
+        paging.of([
+            p.clone() for p in all()
+            if p.org_id == org && p.archived_at.is_some() == filter.archived && (filter.team.is_none() || filter.team == .Some(p.team_id))
+        ])
+    }
+
+    fn create(move input: validate.Input<New>) -> Project fails { http.Answered } {
+        let new = input.valid()?
+        let org = blood_tickets.orgs.Current.id()
+        if !blood_tickets.teams.exists(org, new.team_id) { fail validate.reject("teamId", "isn't a team in this org") }
+        if all().any({ p => p.org_id == org && p.key == new.key }) { fail validate.reject("key", "is already taken") }
+        Project {
+            id: blood_tickets.dummy.NEW_ID,
+            org_id: org,
+            team_id: new.team_id,
+            key: new.key.clone(),
+            name: new.name.clone(),
+            description: new.description.clone(),
+            archived_at: .None,
+            created_at: blood_tickets.dummy.NOW,
+        }
+    }
+
+    fn get(project: u64) -> Project fails { std.NotFound } { find(blood_tickets.orgs.Current.id(), project)? }
+
+    fn update(project: u64, move input: validate.Input<Update>) -> Project fails { std.NotFound, http.Answered } {
+        let changes = input.valid()?
+        let org = blood_tickets.orgs.Current.id()
+        let found = find(org, project)?
+        if changes.team_id is .Set { value } {
+            if !blood_tickets.teams.exists(org, value) { fail validate.reject("teamId", "isn't a team in this org") }
+            found.team_id = value
+        }
+        if changes.name is .Set { value } { found.name = value.clone() }
+        changes.description.clone().apply(mut found.description)
+        found
+    }
+
+    fn archive(project: u64) -> Project fails { std.NotFound } {
+        let found = find(blood_tickets.orgs.Current.id(), project)?
+        if found.archived_at.is_none() { found.archived_at = .Some(blood_tickets.dummy.NOW) }
+        found
+    }
+
+    fn unarchive(project: u64) -> Project fails { std.NotFound } {
+        let found = find(blood_tickets.orgs.Current.id(), project)?
+        found.archived_at = .None
+        found
+    }
+
+    fn delete(project: u64) -> () fails { std.NotFound } {
+        let _ = find(blood_tickets.orgs.Current.id(), project)?
+    }
+
+    fn tickets(project: u64, mut r: http.At<blood_tickets.tickets.Api.Routes>) -> http.Response {
+        let found = find(blood_tickets.orgs.Current.id(), project) ?? return http.Response.status_problem(404)
+        provide { Scope(found), blood_tickets.tickets.Live } { blood_tickets.tickets.Api.handle(mut r) }
+    }
+}

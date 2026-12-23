@@ -1,0 +1,25 @@
+namespace blood_tickets.orgs
+
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Org {
+    id: u64,
+    name: str,
+    /// Its name in URLs.
+    slug: str,
+    /// Your role in it.
+    role: blood_tickets.access.Role,
+    @openapi.Schema(format: "date-time") created_at: str,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct New {
+    @validate.Rules(min_length: 1, max_length: 100) name: str,
+    @validate.Rules(custom: blood_tickets.rules.slug, max_length: 50) slug: str,
+}
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct Update {
+    @validate.Rules(not_null: true, min_length: 1, max_length: 100) name: std.FieldPatch<str> = .Unchanged,
+    @validate.Rules(not_null: true, custom: blood_tickets.rules.slug, max_length: 50) slug: std.FieldPatch<str> = .Unchanged,
+}

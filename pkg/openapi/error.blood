@@ -1,0 +1,75 @@
+namespace openapi
+
+/// What `@openapi.Error(..)` takes.
+@derive(Copy)
+pub struct ErrorOptions { pub status: i64 = 0 }
+
+/// Derive it on an error a route fails with, instead of writing `http.Status` by hand. The comment
+/// is what the document says about that answer:
+///
+///     /// The org would be left without an owner.
+///     @derive(Copy, openapi.Error)
+///     @openapi.Error(status: 409)
+///     pub struct LastOwner {}
+///
+/// On an enum, each variant has its own `@openapi.Error(status: ..)`.
+@deriver(openapi.derive_error, attrs: openapi.ErrorOptions, outputs: ["impl http.Status for {T}", "impl openapi.Failure for {T}"], uses: [
+    http.Status, openapi.Failure, openapi.internal.failure,
+])
+pub trait Error {}
+
+/// The answers an error can turn into. Get it with `@derive(openapi.Error)`.
+pub trait Failure {
+    fn answers(mut b: Builder)
+}
+
+impl Failure for std.NotFound { fn answers(mut b: Builder) { openapi.internal.failure(mut b, 404, "") } }
+impl Failure for std.Malformed { fn answers(mut b: Builder) { openapi.internal.failure(mut b, 400, "") } }
+/// Holds a whole answer, so what it is isn't known until it happens.
+impl Failure for http.Answered { fn answers(mut b: Builder) { openapi.internal.failure(mut b, 0, "") } }
+
+/// The `status` someone wrote, checked.
+priv fn status_in(mut b: std.meta.Builder, attrs: Vec<std.meta.AttrArg>, field: str) -> std.meta.Expr fails { std.meta.Refused } {
+    let status = std.meta.attr_int(attrs, "status", 0)?
+    if status < 400 || status > 599 { fail std.meta.Refused { field: field.clone(), reason: "openapi.Error needs a status from 400 to 599: `@openapi.Error(status: 409)`" } }
+    std.meta.push_expr(mut b, .Lit { lit: .U16 { value: status.to_u16() } })
+}
+
+@budget(max_steps: 1000000)
+pub fn derive_error(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let status_trait = std.meta.declared_use(s, "http.Status")?
+    let failure_trait = std.meta.declared_use(s, "openapi.Failure")?
+    let failure = std.meta.declared_use(s, "openapi.internal.failure")?
+    let info = std.meta.def_info(s, s.target)
+    let b = std.meta.builder(s)
+    let me = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: s.target, args: [] })
+    let first = std.meta.param(mut b, 0)
+    let status = std.meta.unit(mut b)
+    let answers = std.meta.unit(mut b)
+    match info.shape {
+        std.meta.DefShape.Struct { .. } => {
+            let (code, doc) = (status_in(mut b, std.meta.def_attrs(s, s.target), "")?, info.doc.replace("\n", " "))
+            status = code
+            answers = quote { $failure(mut $first, $code, $doc) }
+        },
+        std.meta.DefShape.Enum { variants, .. } => {
+            let arms: Vec<std.meta.MatchArm> = []
+            for v in variants {
+                let (code, doc) = (status_in(mut b, v.attrs, v.name)?, v.doc.replace("\n", " "))
+                answers = quote { $answers; $failure(mut $first, $code, $doc) }
+                let fields: Vec<std.meta.PatField> = []
+                for f in v.fields { fields.push(std.meta.PatField { name: f.name.clone(), pat: std.meta.push_pat(mut b, .Wildcard) }) }
+                arms.push(std.meta.MatchArm {
+                    pat: std.meta.push_pat(mut b, .Variant { ty: s.target, variant: v.name.clone(), fields }),
+                    has_guard: false, guard: std.meta.unit(mut b), body: code,
+                })
+            }
+            status = std.meta.push_expr(mut b, .Match { scrutinee: first, arms })
+        },
+        _ => fail std.meta.Refused { field: "", reason: "openapi.Error needs a struct or an enum" },
+    }
+    std.meta.items(b, [
+        std.meta.Item.Impl { trait_def: status_trait, self_type: me, fns: [std.meta.ImplFn { name: "status", overflow: .Default, body: status }] },
+        std.meta.Item.Impl { trait_def: failure_trait, self_type: me, fns: [std.meta.ImplFn { name: "answers", overflow: .Default, body: answers }] },
+    ])
+}

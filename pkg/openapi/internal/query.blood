@@ -1,0 +1,44 @@
+namespace openapi.internal
+
+/// `page=1&perPage=50`, written the way `http` writes it.
+pub fn query_text<T: http.Query>(value: T) -> str {
+    let out: str = ""
+    let any = false
+    http.Query.write_query<T>(value, mut out, mut any)
+    out
+}
+
+/// What an empty query stands for, or nothing when something is required.
+pub fn query_defaults<T: http.Query>() -> str {
+    try { query_text<T>(T.from_query("")?) } catch { _ => "" }
+}
+
+/// The last `count` properties as finished parameters. `sample` has a value for each, which is
+/// where their names come from.
+pub fn finish_query(mut b: openapi.Builder, path: str, count: u64, sample: str, defaults: str) -> str {
+    let properties = take_pending(mut b, count)
+    let names = [std.text.split(pair, "=")[0].clone() for pair in std.text.split(sample, "&") if pair != ""]
+    if names.len() != count {
+        b.report("`${path}` has ${count} fields but ${names.len()} query values")
+        return ""
+    }
+    let out: Vec<str> = []
+    for i in 0..count {
+        let p = properties[i]
+        let schema = p.schema.clone()
+        for pair in std.text.split(defaults, "&") {
+            let sides = std.text.split(pair, "=")
+            if sides.len() == 2 && sides[0] == names[i] { schema = with_default(schema, sides[1]) }
+        }
+        let about = if p.doc == "" { "" } else { ",\"description\":${std.json.encode(p.doc)}" }
+        out.push("{\"name\":\"${names[i]}\",\"in\":\"query\"${about},\"required\":${p.required},\"schema\":${schema}}")
+    }
+    std.text.join(out, ",")
+}
+
+priv fn with_default(schema: str, value: str) -> str {
+    let plain = ["integer", "number", "boolean"].any({ t => schema.contains("\"type\":\"${t}\"") })
+    let text: str = ""
+    try { std.url.decode_component(value, mut text)? } catch { std.Malformed { .. } => { text = value.clone() } }
+    "${schema[0..schema.len() - 1]},\"default\":${if plain { text } else { std.json.encode(text) }}}"
+}

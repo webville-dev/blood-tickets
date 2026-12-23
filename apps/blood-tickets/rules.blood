@@ -1,0 +1,36 @@
+/// Validation rules more than one feature uses. Each returns what is wrong, or an empty string.
+namespace blood_tickets.rules
+
+/// Lowercase words joined with dashes, for URLs: `acme-labs`.
+pub fn slug(text: str) -> str {
+    let last: u8 = '-'
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let allowed = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && last != '-')
+        if !allowed { return "can only have lowercase letters, numbers and single dashes" }
+        last = c
+    }
+    if last == '-' { "can't be empty or end with a dash" } else { "" }
+}
+
+/// The letters in front of ticket numbers: `API` in API-12.
+pub fn project_key(text: str) -> str {
+    for i in 0..text.len() {
+        if text.byte(i) < 'A' || text.byte(i) > 'Z' { return "can only have capital letters" }
+    }
+    ""
+}
+
+/// A calendar day: `2027-01-15`.
+pub fn day(text: str) -> str {
+    let wrong = "must be a date like 2027-01-15"
+    if text.len() != 10 || text.byte(4) != '-' || text.byte(7) != '-' { return wrong }
+    for i in 0..10 {
+        if i != 4 && i != 7 && (text.byte(i) < '0' || text.byte(i) > '9') { return wrong }
+    }
+    let month = two_digits(text, 5)
+    let day = two_digits(text, 8)
+    if month < 1 || month > 12 || day < 1 || day > 31 { wrong } else { "" }
+}
+
+priv fn two_digits(text: str, at: u64) -> u8 { (text.byte(at) - '0') * 10 + (text.byte(at + 1) - '0') }

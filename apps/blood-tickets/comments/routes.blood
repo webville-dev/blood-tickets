@@ -1,0 +1,22 @@
+/// Comments on one ticket.
+namespace blood_tickets.comments
+
+@derive(http.Api, openapi.Operations)
+pub service Api {
+    @http.get(path: "/", summary: "List comments, oldest first")
+    @http.query_struct(paging)
+    @openapi.operation(permission: "comments.read")
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Comment>
+
+    @http.post(path: "/", status: 201, summary: "Add a comment")
+    @http.body(input)
+    @openapi.operation(permission: "comments.create")
+    fn create(move input: validate.Input<Body>) -> Comment fails { blood_tickets.projects.Archived, http.Answered }
+
+    @http.patch(path: "/{comment}", summary: "Edit a comment")
+    @http.body(input)
+    fn update(comment: u64, move input: validate.Input<Body>) -> Comment fails { std.NotFound, NotAuthor, blood_tickets.projects.Archived, http.Answered }
+
+    @http.delete(path: "/{comment}", summary: "Delete a comment")
+    fn delete(comment: u64) -> () fails { std.NotFound, MayNotDelete, blood_tickets.projects.Archived }
+}

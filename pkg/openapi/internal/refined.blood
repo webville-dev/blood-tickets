@@ -1,0 +1,68 @@
+/// Reads the rule of a refined type (`type Points = u64 where self >= 1 && self <= 13`).
+namespace openapi.internal
+
+/// `self >= 1 && self <= 13` is `"minimum":1,"maximum":13`. Empty when any part can't be read.
+pub fn keywords(rule: str) -> str {
+    let w = words(rule)
+    let out: str = ""
+    let i: u64 = 0
+    while i < w.len() {
+        if i + 2 >= w.len() || w[i] != "self" || (i + 3 < w.len() && w[i + 3] != "&&") { return "" }
+        let limit = w[i + 2]
+        let word = if w[i + 1] == "!=" && limit == "\"\"" {
+            "\"minLength\":1"
+        } else if !is_number(limit) {
+            return ""
+        } else if w[i + 1] == ">=" {
+            "\"minimum\":${limit}"
+        } else if w[i + 1] == "<=" {
+            "\"maximum\":${limit}"
+        } else if w[i + 1] == ">" {
+            "\"exclusiveMinimum\":${limit}"
+        } else if w[i + 1] == "<" {
+            "\"exclusiveMaximum\":${limit}"
+        } else {
+            return ""
+        }
+        if out != "" { out.push(",") }
+        out.push(word)
+        i += 4
+    }
+    out
+}
+
+/// A number the rule allows, for a sample value: its lowest, or zero.
+pub fn sample_number(rule: str) -> u64 {
+    let w = words(rule)
+    for i in 0..w.len() {
+        if i + 1 < w.len() && is_number(w[i + 1]) {
+            if w[i] == ">=" { return number(w[i + 1]) }
+            if w[i] == ">" { return number(w[i + 1]) + 1 }
+        }
+    }
+    0
+}
+
+priv fn words(rule: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..rule.len() {
+        if rule.byte(i) == ' ' {
+            out.push(rule[start..i].clone())
+            start = i + 1
+        }
+    }
+    out.push(rule[start..rule.len()].clone())
+    out
+}
+
+priv fn is_number(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) < '0' || text.byte(i) > '9' { return false } }
+    text != ""
+}
+
+priv fn number(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() { n = n * 10 + (text.byte(i) - '0').to_u64() }
+    n
+}

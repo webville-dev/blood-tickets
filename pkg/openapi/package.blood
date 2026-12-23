@@ -1,0 +1,9 @@
+/// `openapi`: an OpenAPI 3.1 document for a `@derive(http.Api)` service, written while the app
+/// compiles from the same types and routes that answer requests (`namespace openapi`).
+Package {
+    name: "openapi"
+    src: "."
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,41 @@
+/// Teams in one org, and who is on them.
+namespace blood_tickets.teams
+
+@derive(http.Api, openapi.Operations)
+pub service Api {
+    @http.get(path: "/", summary: "List teams")
+    @http.query_struct(paging)
+    @openapi.operation(permission: "teams.read")
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Team>
+
+    @http.post(path: "/", status: 201, summary: "Create a team")
+    @http.body(input)
+    @openapi.operation(permission: "teams.create")
+    fn create(move input: validate.Input<New>) -> Team fails { http.Answered }
+
+    @http.get(path: "/{team}", summary: "Show a team")
+    @openapi.operation(permission: "teams.read")
+    fn get(team: u64) -> Team fails { std.NotFound }
+
+    @http.patch(path: "/{team}", summary: "Update a team")
+    @http.body(input)
+    @openapi.operation(permission: "teams.update")
+    fn update(team: u64, move input: validate.Input<Update>) -> Team fails { std.NotFound, http.Answered }
+
+    @http.delete(path: "/{team}", summary: "Delete a team")
+    @openapi.operation(permission: "teams.delete")
+    fn delete(team: u64) -> () fails { std.NotFound, HasProjects }
+
+    @http.get(path: "/{team}/members", summary: "List a team's members")
+    @http.query_struct(paging)
+    @openapi.operation(permission: "teams.read")
+    fn members(team: u64, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member> fails { std.NotFound }
+
+    @http.put(path: "/{team}/members/{user}", summary: "Add an org member to a team")
+    @openapi.operation(permission: "teams.update")
+    fn add_member(team: u64, user: u64) -> Member fails { std.NotFound }
+
+    @http.delete(path: "/{team}/members/{user}", summary: "Remove someone from a team")
+    @openapi.operation(permission: "teams.update")
+    fn remove_member(team: u64, user: u64) -> () fails { std.NotFound }
+}

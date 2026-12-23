@@ -1,0 +1,47 @@
+namespace blood_tickets.teams
+
+pub layer Live: Api needs { blood_tickets.orgs.Current } {
+    fn list(paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Team> {
+        let org = blood_tickets.orgs.Current.id()
+        paging.of([t.clone() for t in all() if t.org_id == org])
+    }
+
+    fn create(move input: validate.Input<New>) -> Team fails { http.Answered } {
+        let new = input.valid()?
+        Team {
+            id: blood_tickets.dummy.NEW_ID, org_id: blood_tickets.orgs.Current.id(), name: new.name.clone(),
+            created_at: blood_tickets.dummy.NOW,
+        }
+    }
+
+    fn get(team: u64) -> Team fails { std.NotFound } { find(blood_tickets.orgs.Current.id(), team)? }
+
+    fn update(team: u64, move input: validate.Input<Update>) -> Team fails { std.NotFound, http.Answered } {
+        let changes = input.valid()?
+        let found = find(blood_tickets.orgs.Current.id(), team)?
+        if changes.name is .Set { value } { found.name = value.clone() }
+        found
+    }
+
+    fn delete(team: u64) -> () fails { std.NotFound, HasProjects } {
+        let found = find(blood_tickets.orgs.Current.id(), team)?
+        if blood_tickets.projects.any_of_team(found.id) { fail HasProjects {} }
+    }
+
+    fn members(team: u64, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member> fails { std.NotFound } {
+        let _ = find(blood_tickets.orgs.Current.id(), team)?
+        paging.of([m.clone() for m in all_members() if m.team_id == team])
+    }
+
+    fn add_member(team: u64, user: u64) -> Member fails { std.NotFound } {
+        let org = blood_tickets.orgs.Current.id()
+        let _ = find(org, team)?
+        let member = blood_tickets.members.find(org, user)?
+        Member { team_id: team, user: member.user.clone(), added_at: blood_tickets.dummy.NOW }
+    }
+
+    fn remove_member(team: u64, user: u64) -> () fails { std.NotFound } {
+        let _ = find(blood_tickets.orgs.Current.id(), team)?
+        let _ = all_members().find({ m => m.team_id == team && m.user.id == user }) ?? fail std.NotFound {}
+    }
+}

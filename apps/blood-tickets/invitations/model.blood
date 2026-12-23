@@ -1,0 +1,49 @@
+namespace blood_tickets.invitations
+
+/// A pending invitation. It goes away once it is accepted or revoked.
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Invitation {
+    id: u64,
+    org_id: u64,
+    invited_by: blood_tickets.users.Person,
+    email: str,
+    role: Role,
+    @openapi.Schema(format: "date-time") expires_at: str,
+    @openapi.Schema(format: "date-time") created_at: str,
+}
+
+/// Nobody is invited as an owner. An owner can make them one after they join.
+@derive(Copy, Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "SCREAMING_SNAKE_CASE")
+pub enum Role { Admin, Member }
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct New { @validate.Rules(email: true, max_length: 254) email: str, role: Role }
+
+@derive(std.Json, openapi.Schema, validate.Rules)
+pub struct Token {
+    /// From the link in the invitation email.
+    @validate.Rules(min_length: 1) token: str,
+}
+
+/// What someone sees before they accept.
+@derive(Eq, Show, std.Json, openapi.Schema)
+@std.Json(rename_all: "camelCase")
+pub struct Preview {
+    org_name: str,
+    invited_by: blood_tickets.users.Person,
+    email: str,
+    role: Role,
+    @openapi.Schema(format: "date-time") expires_at: str,
+}
+
+/// The invitation was already used or revoked, or is too old.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 410)
+pub struct Expired {}
+
+/// The invitation was sent to another email address.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 403)
+pub struct ForSomeoneElse {}

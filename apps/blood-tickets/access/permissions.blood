@@ -1,0 +1,39 @@
+namespace blood_tickets.access
+
+@derive(Copy, Eq, Show, std.Json, openapi.Schema)
+pub enum Permission {
+    @std.Json(rename: "orgs.read") OrgsRead,
+    @std.Json(rename: "orgs.update") OrgsUpdate,
+    @std.Json(rename: "orgs.delete") OrgsDelete,
+    @std.Json(rename: "members.read") MembersRead,
+    @std.Json(rename: "members.invite") MembersInvite,
+    @std.Json(rename: "members.update") MembersUpdate,
+    @std.Json(rename: "members.remove") MembersRemove,
+    @std.Json(rename: "teams.read") TeamsRead,
+    @std.Json(rename: "teams.create") TeamsCreate,
+    @std.Json(rename: "teams.update") TeamsUpdate,
+    @std.Json(rename: "teams.delete") TeamsDelete,
+    @std.Json(rename: "projects.read") ProjectsRead,
+    @std.Json(rename: "projects.create") ProjectsCreate,
+    @std.Json(rename: "projects.update") ProjectsUpdate,
+    @std.Json(rename: "projects.delete") ProjectsDelete,
+    @std.Json(rename: "tickets.read") TicketsRead,
+    @std.Json(rename: "tickets.create") TicketsCreate,
+    @std.Json(rename: "tickets.update") TicketsUpdate,
+    @std.Json(rename: "tickets.delete") TicketsDelete,
+    @std.Json(rename: "comments.read") CommentsRead,
+    @std.Json(rename: "comments.create") CommentsCreate,
+    /// Deletes other people's comments. Authors can always delete their own.
+    @std.Json(rename: "comments.delete") CommentsDelete,
+}
+
+pub fn Permission.all() -> Vec<Permission> {
+    [
+        .OrgsRead, .OrgsUpdate, .OrgsDelete,
+        .MembersRead, .MembersInvite, .MembersUpdate, .MembersRemove,
+        .TeamsRead, .TeamsCreate, .TeamsUpdate, .TeamsDelete,
+        .ProjectsRead, .ProjectsCreate, .ProjectsUpdate, .ProjectsDelete,
+        .TicketsRead, .TicketsCreate, .TicketsUpdate, .TicketsDelete,
+        .CommentsRead, .CommentsCreate, .CommentsDelete,
+    ]
+}

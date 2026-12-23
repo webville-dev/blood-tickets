@@ -1,0 +1,162 @@
+namespace openapi.internal
+
+pub fn new_builder() -> openapi.Builder { openapi.Builder {} }
+
+/// Starts a component. False when it is already there, or being defined further up.
+pub fn begin(mut b: openapi.Builder, name: str, path: str, doc: str) -> bool {
+    for c in b.components {
+        if c.name == name {
+            if c.path != path {
+                let first = c.path.clone()
+                b.report("`${first}` and `${path}` are both named `${name}`; give one `@openapi.Schema(name: ...)`")
+            }
+            return false
+        }
+    }
+    b.components.push(Component { name: name.clone(), path: path.clone(), doc: doc.clone() })
+    true
+}
+
+pub fn reference(name: str) -> str { "{\"$$ref\":\"#/components/schemas/${name}\"}" }
+
+/// `keywords` is what the field adds to its type's schema: a refined type's rule, or a format.
+pub fn property(mut b: openapi.Builder, name: str, schema: str, doc: str, required: bool, keywords: str) {
+    b.pending.push(Property {
+        name: name.clone(), schema: schema.clone(), doc: doc.clone(), required, keywords: keywords.clone(),
+    })
+}
+
+pub fn value(mut b: openapi.Builder, json: str) {
+    b.pending.push(Property { name: "", schema: json.clone(), doc: "", required: false })
+}
+
+/// Finishes an object with its last `count` properties. `sample` is a value written by the real
+/// encoder, which is where the JSON names come from.
+pub fn finish_object(mut b: openapi.Builder, path: str, count: u64, sample: str) {
+    let wire = keys(sample)
+    let properties = take_pending(mut b, count)
+    if wire.len() != count {
+        b.report("`${path}` has ${count} fields but ${wire.len()} JSON keys; openapi can't describe `flatten` or `transparent` yet")
+        return
+    }
+    for i in 0..count { properties[i].wire = wire[i].clone() }
+    for c in mut b.components { if c.path == path { c.properties = properties.clone() } }
+}
+
+/// One value of an enum that carries data: an object with a tag saying which one it is.
+pub fn variant(mut b: openapi.Builder, path: str, doc: str, count: u64, sample: str) {
+    let wire = keys(sample)
+    let properties = take_pending(mut b, count)
+    if wire.len() != count + 1 || sample.contains("\":{") && count == 0 {
+        b.report("`${path}` carries data, so it needs `@std.Json(tag: \"type\")` for openapi to describe it")
+        value(mut b, "{}")
+        return
+    }
+    let tag = wire[0].clone()
+    let list: Vec<str> = ["\"${tag}\":{\"const\":${tag_value(sample)}}"]
+    let required: Vec<str> = ["\"${tag}\""]
+    for i in 0..count {
+        properties[i].wire = wire[i + 1].clone()
+        list.push(property_json(properties[i]))
+        if properties[i].required { required.push("\"${wire[i + 1]}\"") }
+    }
+    let about = if doc == "" { "" } else { ",\"description\":${std.json.encode(doc)}" }
+    b.pending.push(Property {
+        name: "", doc: "", required: false,
+        schema: "{\"type\":\"object\"${about},\"properties\":{${std.text.join(list, ",")}},\"required\":[${std.text.join(required, ",")}]}",
+    })
+}
+
+/// `"created"` in `{"type":"created",..}`.
+priv fn tag_value(sample: str) -> str { "\"${std.text.split(sample, "\"")[3]}\"" }
+
+pub fn finish_variants(mut b: openapi.Builder, path: str, count: u64) {
+    let variants = [p.schema.clone() for p in take_pending(mut b, count)]
+    for c in mut b.components { if c.path == path { c.variants = variants.clone() } }
+}
+
+pub fn finish_enum(mut b: openapi.Builder, path: str, count: u64) {
+    let values = [p.schema.clone() for p in take_pending(mut b, count)]
+    if values.any({ v => v.byte(0) != '"' }) { b.report("`${path}` isn't written as text in JSON; openapi can't describe a `tag` on an enum without data") }
+    for c in mut b.components { if c.path == path { c.values = values.clone() } }
+}
+
+priv fn take_pending(mut b: openapi.Builder, count: u64) -> Vec<Property> {
+    let first = b.pending.len() - count
+    let taken = [b.pending[i].clone() for i in first..b.pending.len()]
+    b.pending.truncate(first)
+    taken
+}
+
+pub fn input(mut b: openapi.Builder, name: str, schema: str) {
+    b.inputs.push(Input { name: name.clone(), schema: schema.clone() })
+}
+
+/// A struct of query values, already described by `openapi.Params`.
+pub fn query_input(mut b: openapi.Builder, name: str, parameters: str) {
+    b.inputs.push(Input { name: name.clone(), schema: parameters.clone(), is_query: true })
+}
+
+pub fn failure(mut b: openapi.Builder, status: u16, doc: str) {
+    for f in mut b.failures {
+        if f.status == status {
+            if doc != "" { f.doc = if f.doc == "" { doc.clone() } else { "${f.doc} ${doc}" } }
+            return
+        }
+    }
+    b.failures.push(Failure { status, doc: doc.clone() })
+}
+
+/// Moves the inputs read so far to the services mounted below, until [[leave]].
+pub fn enter(mut b: openapi.Builder) -> u64 {
+    let depth = b.outer.len()
+    for i in b.inputs { b.outer.push(i.clone()) }
+    b.inputs = []
+    depth
+}
+
+pub fn leave(mut b: openapi.Builder, depth: u64) { b.outer.truncate(depth) }
+
+pub fn operation(mut b: openapi.Builder, id: str, permission: str, function: str, doc: str, answer: Answer, response: str) {
+    if b.operations.any({ o => o.id == id }) {
+        b.report("two routes are named `${id}`; give one `@openapi.operation(id: ...)`")
+    }
+    let inputs = [i.clone() for i in b.outer]
+    for i in b.inputs { inputs.push(i.clone()) }
+    b.operations.push(Operation {
+        id: id.clone(), permission: permission.clone(), function: function.clone(), doc: doc.clone(), answer, response: response.clone(),
+        inputs, failures: b.failures.clone(), invalid_body: b.invalid_body.clone(),
+    })
+    b.inputs = []
+    b.failures = []
+    b.invalid_body = ""
+}
+
+/// Top-level keys of a JSON object, in order, still escaped.
+priv fn keys(json: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    let start: u64 = 0
+    let in_text = false
+    let i: u64 = 0
+    while i < json.len() {
+        let c = json.byte(i)
+        if in_text {
+            if c == '\\' {
+                i += 1
+            } else if c == '"' {
+                in_text = false
+                if depth == 1 && i + 1 < json.len() && json.byte(i + 1) == ':' { out.push(json[start..i].clone()) }
+            }
+        } else if c == '"' {
+            in_text = true
+            start = i + 1
+        } else if c == '{' || c == '[' {
+            depth += 1
+        } else if c == '}' || c == ']' {
+            depth -= 1
+        }
+        i += 1
+    }
+    out
+}
