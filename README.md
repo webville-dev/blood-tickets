@@ -28,7 +28,21 @@ Each feature has its own folder in `apps/blood-tickets`:
 | `data.blood` | Its made-up rows and lookups, to be replaced by queries |
 | `scope.blood` | Which org, project or ticket the URL names, for features mounted under it |
 
+`server` isn't a feature. It holds the settings and the request log.
+
 Each folder is also a namespace: files in `teams` start with `namespace blood_tickets.teams`, and other features write `blood_tickets.teams.find(org, team)`. Every feature uses the same names, `Api` for its routes, `Live` for its handlers, and `Current` for what the URL names. `rules.blood` holds the validation rules more than one feature uses, and `paging` splits lists into pages. Mark anything other features shouldn't call `priv`.
+
+## Running it
+
+`HOST` and `PORT` come from the environment, then `.env`, then the defaults in `.env.example`. A wrong value stops it from starting.
+
+**Logs** go to stderr: readable lines in a terminal, JSON anywhere else. Each request has a line when it starts and one when it is answered, with the same `trace_id`, which is also the answer's `X-Request-Id`. Queries, headers and bodies are never logged. Neither are health checks, or requests `http` refuses before a route sees them, such as a body over 1 MB (413).
+
+**Stopping** it with Ctrl+C or `SIGTERM` lets the requests it is answering finish, for up to five seconds.
+
+**Crashes** stop the whole server, since Blood can't recover from one: an overflow or a division by zero in any route ends every request. Whatever runs it must start it again when it exits. The last request in the log without an end is the one that did it.
+
+`GET /api/health` answers `ok`. It isn't in the API's document.
 
 ## The contract
 

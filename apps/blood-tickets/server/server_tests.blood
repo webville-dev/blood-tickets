@@ -1,0 +1,68 @@
+/// What surrounds the routes, seen from outside.
+namespace blood_tickets.server
+
+/// The lines the whole API logs for one request, and its answer.
+priv fn logged(method: http.Method, target: str) -> (Vec<log.OwnedRecord>, http.Response) needs { std.Log, std.sys.Clock } {
+    let lines = log.Ring.Buffer.new(10)
+    let response = provide { log.Ring(lines), blood_tickets.Live, blood_tickets.Api.App, Logged } {
+        http.call(method, target, "Authorization: Bearer secret-token\r\n", "{\"password\":\"secret-word\"}")
+    }
+    let all = lines.drain()
+    lines.close()
+    (all, response)
+}
+
+priv fn fields(line: log.OwnedRecord) -> str {
+    let all: Vec<str> = []
+    for f in line.fields {
+        all.push(match f.value { .Str(v) => "${f.key}=${v}", .Uint(v) => "${f.key}=${v}", _ => "${f.key}=?" })
+    }
+    std.text.join(all, " ")
+}
+
+test "a request is logged when it starts and when it is answered, under the id it is answered with" {
+    provide { std.Log.Null, std.sys.Clock.Fixed } {
+        let (lines, response) = logged(.Get, "/api/orgs/9/teams?page=1")
+        assert lines.len() == 2
+        assert lines[0].msg == "GET /api/orgs/9/teams" && lines[0].kind == .SpanBegin && lines[1].kind == .SpanEnd
+        assert fields(lines[1]) == "status=404 route=/api/orgs/{org}/teams"
+        assert lines[0].ctx is .Some(started) && lines[1].ctx is .Some(ended)
+            && started.trace_id == ended.trace_id && response.header("X-Request-Id") == .Some(ended.trace_id.to_hex())
+    }
+}
+
+test "nothing secret is logged" {
+    provide { std.Log.Null, std.sys.Clock.Fixed } {
+        let (lines, _) = logged(.Post, "/api/auth/login?token=secret-value")
+        assert lines.len() == 2
+        for l in lines { assert !"${l.msg} ${fields(l)}".contains("secret") }
+    }
+}
+
+test "a path that doesn't exist is logged, and a health check isn't" {
+    provide { std.Log.Null, std.sys.Clock.Fixed } {
+        let (lines, response) = logged(.Get, "/api/nothing")
+        assert response.status == 404 && fields(lines[1]) == "status=404 route=none"
+        let (none, health) = logged(.Get, "/api/health")
+        assert health.status == 200 && none.len() == 0
+    }
+}
+
+/// `HOST:PORT`, or what is wrong with them.
+priv fn load(env: [(str, str)], dotenv: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.write(".env", std.bytes.of_str(dotenv)) ?? ()
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from(env) ?? std.sys.EnvMap.empty()) } {
+        try {
+            let s = Settings.load()?
+            "${s.host.ip.text()}:${s.port}"
+        } catch { config.Error { issues } => std.text.join([i.key.clone() for i in issues], " ") }
+    }
+}
+
+test "settings come from the environment, then `.env`, then the defaults, and every mistake is found" {
+    provide { std.sys.MemFs } {
+        assert load([], "") == "127.0.0.1:8080"
+        assert load([("PORT", "9000")], "PORT=7000\nHOST=0.0.0.0\n") == "0.0.0.0:9000"
+        assert load([("PORT", "99999"), ("HOST", "everywhere")], "") == "HOST PORT"
+    }
+}

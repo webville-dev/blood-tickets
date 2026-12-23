@@ -40,6 +40,11 @@ pub service Api {
     @http.mount(path: "/docs")
     @openapi.mount(from: swagger_ui.Api.operations)
     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
+
+    /// Whether the server is up, for whatever runs it to ask. It isn't logged.
+    @http.get(path: "/health", public: true)
+    @openapi.hidden
+    fn health() -> str
 }
 
 /// The API's description, written while the app compiles.
@@ -77,4 +82,6 @@ pub layer Live: Api {
     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
         provide { swagger_ui.Page("Tickets API", SPEC) } { swagger_ui.Api.handle(mut r) }
     }
+
+    fn health() -> str { "ok" }
 }

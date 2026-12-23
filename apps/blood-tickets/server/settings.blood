@@ -1,0 +1,31 @@
+/// What surrounds the routes: settings, and a log line for every request.
+namespace blood_tickets.server
+
+/// What can differ from one machine to the next. `.env.example` explains each one.
+@derive(config.Config)
+pub struct Settings {
+    @config.Config(key: "HOST") pub host: Host = LOCAL,
+    @config.Config(key: "PORT") pub port: u16 = 8080,
+}
+
+@derive(Copy)
+pub struct Host { pub ip: std.sys.Ipv4Addr }
+
+priv const LOCAL: Host = Host { ip: std.sys.Ipv4Addr.LOCALHOST }
+
+impl config.Value for Host {
+    fn from_config(raw: str, key: str, origin: config.Origin) -> Host fails { config.Error } {
+        let ip = std.sys.Ipv4Addr.parse(raw) ?? {
+            let wrong = config.Error.new()
+            wrong.push(config.Issue.invalid_value(key, "an address such as 0.0.0.0", raw, .Some(origin.clone()), false))
+            fail move wrong
+        }
+        Host { ip }
+    }
+}
+
+/// From the environment, then a `.env` file, then the defaults above. Every wrong value is reported
+/// at once.
+pub fn Settings.load() -> Settings needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
+    config.Loader.new().with_dotenv_file(".env", true).with_env_keys(["HOST", "PORT"]).decode<Settings>()?
+}

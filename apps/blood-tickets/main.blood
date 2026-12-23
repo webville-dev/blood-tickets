@@ -1,10 +1,39 @@
 namespace blood_tickets
 
-const PORT: u16 = 8080
-
-pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, Live, Api.App } {
-        std.sys.Stdio.eprintln("http://localhost:${PORT}/api/docs")
-        http.serve(PORT)?
+pub fn main() -> u8 fails { http.RouteConflict } {
+    provide { std.sys.Host } {
+        // People read a terminal; anything else that collects the log reads JSON.
+        let format: log.Stderr.Format = if std.sys.Stdio.is_tty(2) { .Pretty } else { .Json }
+        provide { std.Log.Null, log.Stderr(log.Stderr.Config { format }) } {
+            try {
+                let settings = blood_tickets.server.Settings.load()?
+                provide { Live, Api.App, blood_tickets.server.Logged } { serve(settings)? }
+                0
+            } catch {
+                config.Error { issues } => {
+                    for i in issues { std.Log.error("${i}") }
+                    1
+                },
+                std.sys.IoError { kind, .. } => {
+                    std.Log.error("The server can't run: ${kind}")
+                    1
+                },
+                _ => ?,
+            }
+        }
     }
+}
+
+/// Until it is told to stop with Ctrl+C or `SIGTERM`. It then takes no new requests, and gives the
+/// ones it has five seconds to finish.
+priv fn serve(settings: blood_tickets.server.Settings) needs {
+    http.App, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals,
+} fails { std.sys.IoError, http.RouteConflict } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let listener = http.listen_on(settings.host.ip.bits(), settings.port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    std.Log.info("Listening on http://localhost:${settings.port}/api/docs")
+    http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+    std.Log.info("Stopped")
 }
