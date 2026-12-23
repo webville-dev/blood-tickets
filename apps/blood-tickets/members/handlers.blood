@@ -27,10 +27,18 @@ pub layer Live: Api needs { blood_tickets.database.Queries, blood_tickets.users.
     fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner, blood_tickets.database.Failed } {
         let member = find(blood_tickets.orgs.Current.id(), user)?
         if member.role == .Owner { owners_only(member.org_id)? }
-        keep_an_owner(member)?
-        // This takes them off the org's teams too.
-        let _ = blood_tickets.database.run(sql"delete from org_members where org_id = ${member.org_id} and user_id = ${user}")?
+        take_out(member)?
     }
+
+    fn leave() -> () fails { std.NotFound, LastOwner, blood_tickets.database.Failed } {
+        take_out(find(blood_tickets.orgs.Current.id(), blood_tickets.users.Me.id())?)?
+    }
+}
+
+/// This takes them off the org's teams too.
+priv fn take_out(member: Member) -> () needs { blood_tickets.database.Queries } fails { LastOwner, blood_tickets.database.Failed } {
+    keep_an_owner(member)?
+    let _ = blood_tickets.database.run(sql"delete from org_members where org_id = ${member.org_id} and user_id = ${member.user.id}")?
 }
 
 /// An admin could otherwise make themselves an owner.

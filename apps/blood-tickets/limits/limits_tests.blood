@@ -1,0 +1,75 @@
+/// Someone trying many times, seen from outside.
+namespace blood_tickets.limits
+
+priv fn post(path: str, body: str) -> http.Response needs { http.App } { http.call(.Post, "/api/auth/${path}", "", body) }
+
+priv fn log_in(email: str, password: str) -> http.Response needs { http.App } {
+    post("login", "{\"email\":\"${email}\",\"password\":\"${password}\"}")
+}
+
+priv fn change_password(current: str) -> u16 needs { http.App } {
+    let body = "{\"currentPassword\":\"${current}\",\"newPassword\":\"a different password\"}"
+    http.call(.Put, "/api/me/password", blood_tickets.as_user(2), body).status
+}
+
+test "after ten wrong passwords an account waits, even with the right one" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        // The current password is the same secret, so guesses at it count too.
+        for _ in 0..5 {
+            assert log_in("sam@example.com", "wrong").status == 401
+            assert change_password("wrong") == 422
+        }
+        let refused = log_in("SAM@example.com", blood_tickets.database.PASSWORD)
+        assert refused.status == 429 && refused.header("Retry-After") == .Some("60")
+        assert change_password(blood_tickets.database.PASSWORD) == 429
+        // Nobody else waits, and Sam's logins still work.
+        assert log_in("lena@example.com", blood_tickets.database.PASSWORD).status == 200
+        assert http.call(.Get, "/api/me", blood_tickets.as_user(2)).status == 200
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert log_in("sam@example.com", blood_tickets.database.PASSWORD).status == 200
+        // Getting it right starts the count again.
+        assert log_in("sam@example.com", "wrong").status == 401 && log_in("sam@example.com", "wrong").status == 401
+    }
+}
+
+/// The tokens emailed since the last time.
+priv fn emailed(lines: log.Ring.Buffer) -> Vec<str> fails { std.NotFound } {
+    let tokens: Vec<str> = []
+    for line in lines.drain() {
+        if std.text.contains(line.msg, "token is ") { tokens.push(std.text.rsplit_once(line.msg, " ")?.after.clone()) }
+    }
+    tokens
+}
+
+test "a forgotten password sends three emails, then waits without saying so" {
+    let lines = log.Ring.Buffer.new(100)
+    defer lines.close()
+    provide { blood_tickets.Testing, log.Ring(lines), sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let forgot = "{\"email\":\"sam@example.com\"}"
+        for _ in 0..5 { assert post("password/forgot", forgot).status == 204 }
+        let tokens = emailed(lines)?
+        assert tokens.len() == 3
+        std.sys.Clock.Test.advance(std.time.seconds(20 * 60))
+        assert post("password/forgot", forgot).status == 204 && post("password/forgot", forgot).status == 204
+        let later = emailed(lines)?
+        assert later.len() == 1
+        // Wrong passwords before choosing a new one don't stop you from using it.
+        for _ in 0..10 { let _ = log_in("sam@example.com", "wrong") }
+        assert post("password/reset", "{\"token\":\"${later[0]}\",\"password\":\"a different password\"}").status == 204
+        assert log_in("sam@example.com", "a different password").status == 200
+        // That used the last link up, so asking again sends one.
+        assert post("password/forgot", forgot).status == 204 && emailed(lines)?.len() == 1
+    }
+}
+
+test "the verification email can be sent again three times, then says how long to wait" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let _ = blood_tickets.database.run(sql"update users set email_verified = 0 where id = 3")?
+        for _ in 0..3 { assert http.call(.Post, "/api/auth/email/resend", blood_tickets.as_user(3)).status == 204 }
+        let refused = http.call(.Post, "/api/auth/email/resend", blood_tickets.as_user(3))
+        assert refused.status == 429 && refused.header("Retry-After") == .Some("1200")
+    }
+}

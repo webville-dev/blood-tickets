@@ -13,6 +13,10 @@ pub service Api {
     @openapi.operation(permission: "members.update")
     fn update(user: u64, move input: validate.Input<Update>) -> Member fails { std.NotFound, NotAnOwner, LastOwner, http.Answered, blood_tickets.database.Failed }
 
+    /// Anyone can, unless they are its last owner.
+    @http.delete(path: "/me", summary: "Leave an org")
+    fn leave() -> () fails { std.NotFound, LastOwner, blood_tickets.database.Failed }
+
     @http.delete(path: "/{user}", summary: "Remove a member")
     @openapi.operation(permission: "members.remove")
     fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner, blood_tickets.database.Failed }

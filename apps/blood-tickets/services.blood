@@ -1,5 +1,5 @@
 namespace blood_tickets
 
-/// What the features use from outside: the database, the log, the time, random bytes, email, and who
-/// is asking.
-pub bundle Services = { sql.Db, std.Log, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail, blood_tickets.users.Me }
+/// What the features use from outside: the database, the log, the time, random bytes, email, how often
+/// something may be done, and who is asking.
+pub bundle Services = { sql.Db, std.Log, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail, blood_tickets.limits.Limits, blood_tickets.users.Me }

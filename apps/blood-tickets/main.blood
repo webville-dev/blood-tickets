@@ -1,7 +1,7 @@
 namespace blood_tickets
 
 /// Runs the server, or with `seed` fills an empty database with made-up data.
-pub fn main() -> u8 fails { http.RouteConflict, sql.Error } {
+pub fn main() -> u8 fails { http.RouteConflict, ratelimit.Error, sql.Error } {
     provide { std.sys.Host } {
         // People read a terminal; anything else that collects the log reads JSON.
         let terminal = std.sys.Stdio.is_tty(2)
@@ -14,7 +14,7 @@ pub fn main() -> u8 fails { http.RouteConflict, sql.Error } {
                     let added = sql.migrate(blood_tickets.database.migrations())?
                     if added > 0 { std.Log.info("Ran ${added} migrations on ${settings.database_path}") }
                     if args.len() == 0 {
-                        provide { blood_tickets.server.Guarded, blood_tickets.server.Logged } { serve(settings)? }
+                        provide { blood_tickets.limits.InMemory, blood_tickets.server.Guarded, blood_tickets.server.Logged } { serve(settings)? }
                         0
                     } else if args.len() == 1 && args[0] == "seed" {
                         seed(settings.database_path)?

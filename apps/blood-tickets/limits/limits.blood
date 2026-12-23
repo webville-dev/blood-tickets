@@ -1,0 +1,83 @@
+/// How often one account can be used for what an attacker would do many times.
+namespace blood_tickets.limits
+
+@derive(Copy)
+pub enum Action {
+    /// A wrong password. Ten in a row, then one a minute.
+    WrongPassword,
+    /// An email to choose a new password. Three, then one every 20 minutes.
+    ResetEmail,
+    /// An email to verify the address, as often.
+    VerifyEmail,
+}
+
+pub service Limits {
+    /// Counts one, unless there have been too many. Then it is how many seconds until the next.
+    fn take(action: Action, user: u64) -> Option<u64>
+    /// Starts counting again.
+    fn reset(action: Action, user: u64)
+}
+
+/// Too many tries. `Retry-After` says how many seconds to wait.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 429)
+pub struct TooMany {}
+
+/// The answer for [[TooMany]]. An error can't bring a header, so routes list that one for the API's
+/// document and answer with this.
+pub fn too_many(seconds: u64) -> http.Answered {
+    http.Answered { answer: http.problem(429, "Try again in ${seconds} seconds").with_header("Retry-After", "${seconds}") }
+}
+
+priv const PASSWORDS: ratelimit.KeyedConfig = ratelimit.KeyedConfig { rate: ratelimit.Rate.per_minute(1), burst: 10 }
+priv const EMAILS: ratelimit.KeyedConfig = ratelimit.KeyedConfig { rate: ratelimit.Rate.per_hour(3), burst: 3 }
+
+priv struct Counts {
+    wrong_passwords: ratelimit.KeyedLimiter<u64>,
+    reset_emails: ratelimit.KeyedLimiter<u64>,
+    verify_emails: ratelimit.KeyedLimiter<u64>,
+}
+
+/// Counts in memory. In the database, the count would be undone with everything else a refused
+/// request did. Restarting the server starts them again.
+pub layer InMemory: Limits needs { std.sys.Clock } fails { ratelimit.Error } {
+    let counts: std.sync.Shared<std.sync.Mutex<Counts>> = start()?;
+    defer release(move counts);
+
+    fn take(action: Action, user: u64) -> Option<u64> {
+        let now = std.sys.Clock.now()
+        let decision = std.sync.Shared.with_mutex<Counts, ratelimit.Decision>(counts, |mut c: Counts| -> ratelimit.Decision {
+            // It only fails when there is a limit on how many accounts it can count.
+            match action {
+                .WrongPassword => c.wrong_passwords.check(user, now) ?? ratelimit.Decision.ExceedsBurst,
+                .ResetEmail => c.reset_emails.check(user, now) ?? ratelimit.Decision.ExceedsBurst,
+                .VerifyEmail => c.verify_emails.check(user, now) ?? ratelimit.Decision.ExceedsBurst,
+            }
+        })
+        match decision {
+            .Allowed => .None,
+            .Denied { retry_after_ns } => .Some((retry_after_ns + ratelimit.NS_PER_SEC - 1) / ratelimit.NS_PER_SEC),
+            .ExceedsBurst => .Some(60),
+        }
+    }
+
+    fn reset(action: Action, user: u64) {
+        std.sync.Shared.with_mutex<Counts, ()>(counts, |mut c: Counts| -> () {
+            let _ = match action {
+                .WrongPassword => c.wrong_passwords.remove(user),
+                .ResetEmail => c.reset_emails.remove(user),
+                .VerifyEmail => c.verify_emails.remove(user),
+            }
+        })
+    }
+}
+
+priv fn start() -> std.sync.Shared<std.sync.Mutex<Counts>> fails { ratelimit.Error } {
+    std.sync.Shared.new_mutex<Counts>(Counts {
+        wrong_passwords: ratelimit.KeyedLimiter.new<u64>(PASSWORDS)?,
+        reset_emails: ratelimit.KeyedLimiter.new<u64>(EMAILS)?,
+        verify_emails: ratelimit.KeyedLimiter.new<u64>(EMAILS)?,
+    })
+}
+
+priv fn release(move counts: std.sync.Shared<std.sync.Mutex<Counts>>) { std.sync.Shared.release_mutex<Counts>(move counts) }

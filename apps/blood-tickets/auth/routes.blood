@@ -9,12 +9,13 @@ pub service Api {
 
     @http.post(path: "/login", public: true, summary: "Log in")
     @http.body(input)
-    fn login(move input: validate.Input<Login>) -> Session fails { WrongLogin, http.Answered, blood_tickets.database.Failed }
+    fn login(move input: validate.Input<Login>) -> Session fails { WrongLogin, blood_tickets.limits.TooMany, http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/logout", status: 204, summary: "Log out")
     fn logout() -> () fails { blood_tickets.database.Failed }
 
-    /// Answers the same whether or not the address has an account.
+    /// Answers the same whether or not the address has an account. It sends three
+    /// at most, then one every 20 minutes. Asking for more sends nothing: the last link still works.
     @http.post(path: "/password/forgot", status: 204, public: true, summary: "Email a link to choose a new password")
     @http.body(input)
     fn forgot_password(move input: validate.Input<ForgotPassword>) -> () fails { http.Answered, blood_tickets.database.Failed }
@@ -28,5 +29,5 @@ pub service Api {
     fn verify_email(move input: validate.Input<VerifyEmail>) -> () fails { LinkExpired, http.Answered, blood_tickets.database.Failed }
 
     @http.post(path: "/email/resend", status: 204, summary: "Email the verification link again")
-    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.database.Failed }
+    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.limits.TooMany, http.Answered, blood_tickets.database.Failed }
 }

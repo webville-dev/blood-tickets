@@ -26,13 +26,18 @@ pub fn with_email(email: str) -> Option<u64> needs { blood_tickets.database.Quer
 @derive(Copy, sql.Row)
 priv struct Id { id: u64 }
 
-/// Whether this is the user's password.
-pub fn has_password(id: u64, password: str) -> bool needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+/// Whether this is the user's password. After too many wrong ones it isn't checked, right or wrong.
+pub fn has_password(id: u64, password: str) -> bool needs { blood_tickets.database.Queries, blood_tickets.limits.Limits } fails { http.Answered, blood_tickets.database.Failed } {
     let stored = blood_tickets.database.value<str>(sql"select password_hash from users where id = ${id}")?
-    blood_tickets.secrets.matches(password, stored)
+    if blood_tickets.limits.Limits.take(.WrongPassword, id) is .Some(seconds) { fail blood_tickets.limits.too_many(seconds) }
+    let right = blood_tickets.secrets.matches(password, stored)
+    if right { blood_tickets.limits.Limits.reset(.WrongPassword, id) }
+    right
 }
 
-pub fn set_password(id: u64, password: str) needs { blood_tickets.database.Queries, std.sys.Random } fails { blood_tickets.database.Failed } {
+/// Wrong guesses at the old one no longer count.
+pub fn set_password(id: u64, password: str) needs { blood_tickets.database.Queries, std.sys.Random, blood_tickets.limits.Limits } fails { blood_tickets.database.Failed } {
     let hash = blood_tickets.secrets.hash(password)?
     let _ = blood_tickets.database.run(sql"update users set password_hash = ${hash} where id = ${id}")?
+    blood_tickets.limits.Limits.reset(.WrongPassword, id)
 }

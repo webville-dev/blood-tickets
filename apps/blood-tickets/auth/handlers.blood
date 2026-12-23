@@ -40,13 +40,17 @@ pub layer Live: Api needs { blood_tickets.Services } {
     }
 
     fn forgot_password(move input: validate.Input<ForgotPassword>) -> () fails { http.Answered, blood_tickets.database.Failed } {
-        if blood_tickets.users.with_email(input.valid()?.email)? is .Some(user) { send_link(user, .ResetPassword)? }
+        let user = blood_tickets.users.with_email(input.valid()?.email)? ?? return ()
+        // Saying that there were too many would tell anyone that the address has an account.
+        if blood_tickets.limits.Limits.take(.ResetEmail, user).is_none() { send_link(user, .ResetPassword)? }
     }
 
     fn reset_password(move input: validate.Input<ResetPassword>) -> () fails { LinkExpired, http.Answered, blood_tickets.database.Failed } {
         let given = input.valid()?
         let user = use_link(given.token, .ResetPassword)?
         blood_tickets.users.set_password(user, given.password)?
+        // The link is used up, so the next one has to be sent.
+        blood_tickets.limits.Limits.reset(.ResetEmail, user)
         // Whoever knew the old password is logged out.
         let _ = blood_tickets.database.run(sql"delete from sessions where user_id = ${user}")?
     }
@@ -56,9 +60,10 @@ pub layer Live: Api needs { blood_tickets.Services } {
         let _ = blood_tickets.database.run(sql"update users set email_verified = 1 where id = ${user}")?
     }
 
-    fn resend_verification() -> () fails { AlreadyVerified, blood_tickets.database.Failed } {
+    fn resend_verification() -> () fails { AlreadyVerified, http.Answered, blood_tickets.database.Failed } {
         let me = blood_tickets.users.current()?
         if me.email_verified { fail AlreadyVerified {} }
+        if blood_tickets.limits.Limits.take(.VerifyEmail, me.id) is .Some(seconds) { fail blood_tickets.limits.too_many(seconds) }
         send_link(me.id, .VerifyEmail)?
     }
 }

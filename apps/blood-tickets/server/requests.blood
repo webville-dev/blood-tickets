@@ -24,7 +24,7 @@ pub layer Logged: http.App needs { http.App, std.Log } {
 
 /// The API behind [[admit]], with each request that changes something in one transaction: when the
 /// answer is an error, nothing it did is kept.
-pub layer Guarded: http.App needs { sql.Db, std.Log, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail } {
+pub layer Guarded: http.App needs { sql.Db, std.Log, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail, blood_tickets.limits.Limits } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         provide { blood_tickets.users.SignedIn(0, ""), blood_tickets.Live, blood_tickets.Api.App } { http.App.routes(mut b)? }
     }

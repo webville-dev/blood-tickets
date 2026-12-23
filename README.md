@@ -29,7 +29,7 @@ Each feature has its own folder in `apps/blood-tickets`:
 | `data.blood` | Its queries |
 | `scope.blood` | Which org, project or ticket the URL names, for features mounted under it |
 
-These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, and `mail` stands in for an email service.
+These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, `limits` counts tries, and `mail` stands in for an email service.
 
 Each folder is also a namespace: files in `teams` start with `namespace blood_tickets.teams`, and other features write `blood_tickets.teams.find(org, team)`. Every feature uses the same names, `Api` for its routes, `Live` for its handlers, and `Current` for what the URL names. `rules.blood` holds the validation rules more than one feature uses, and `paging` splits lists into pages. Mark anything other features shouldn't call `priv`.
 
@@ -71,7 +71,21 @@ Handlers check what depends on the data, such as whether a comment is yours. The
 
 A login lasts 30 days. Logging out ends it at once, changing your password ends your other ones, and choosing a new one by email ends them all.
 
-There is no limit on wrong passwords yet.
+Anyone can leave an org with `DELETE /orgs/{org}/members/me`, unless they are its last owner.
+
+## Limits
+
+| What | Limit for each account | After that |
+|---|---|---|
+| Wrong passwords, at login or when changing it | Ten in a row, then one a minute | 429, even for the right password |
+| Emails to choose a new password | Three, then one every 20 minutes | 204, but nothing is sent: the last link still works |
+| Sending the verification email again | Three, then one every 20 minutes | 429 |
+
+A 429 has a `Retry-After` header with the seconds to wait. The right password or choosing a new one starts the first count again. Logins that are already open keep working.
+
+`blood_tickets.limits.Limits` keeps the counts in memory, so restarting the server clears them.
+
+**Someone can lock an account out of logging in** by guessing its password over and over. Telling them from the owner takes their IP address, which `http` doesn't give to a route. For the same reason nothing here stops one machine from sending too much, such as thousands of sign-ups. Limit requests per IP address in the proxy in front of it, such as nginx or Caddy.
 
 ## The contract
 
@@ -91,6 +105,7 @@ There is no limit on wrong passwords yet.
 | 409 | It clashes with how things are now: the last owner, an archived project, a team that still has projects |
 | 410 | An emailed link or invitation no longer works |
 | 422 | Something in the body is wrong, field by field. This includes a slug, key or email that is taken |
+| 429 | Too many tries: wait for as long as `Retry-After` says |
 | 500, 503 | The database failed, or was busy |
 
 All under `/api`:
@@ -108,6 +123,7 @@ All under `/api`:
 | `/orgs/{org}` | GET, PATCH, DELETE |
 | `/orgs/{org}/tickets` | GET: search every project |
 | `/orgs/{org}/members` | GET |
+| `/orgs/{org}/members/me` | DELETE: leave |
 | `/orgs/{org}/members/{user}` | PATCH, DELETE |
 | `/orgs/{org}/invitations` | GET, POST |
 | `/orgs/{org}/invitations/{invitation}` | DELETE |

@@ -2,7 +2,7 @@
 namespace blood_tickets
 
 /// The whole API. Provide it with a database: `sql.sqlite.MemoryWith(blood_tickets.in_memory())`.
-pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, Outbox, blood_tickets.server.Guarded }
+pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, Outbox, blood_tickets.limits.InMemory, blood_tickets.server.Guarded }
 
 /// An empty database in memory, with the tables.
 pub fn in_memory() -> sql.sqlite.MemoryOptions { sql.sqlite.MemoryOptions { migrations: blood_tickets.database.migrations() } }
@@ -60,6 +60,22 @@ test "only an owner can make an owner, and an org always keeps one" {
         assert status(.Patch, "/orgs/1/members/2", "{\"role\":\"OWNER\"}") == 200
         assert status(.Patch, "/orgs/1/members/1", "{\"role\":\"ADMIN\"}") == 200
         assert status(.Post, "/orgs/1/invitations", "{\"email\":\"a@b.co\",\"role\":\"OWNER\"}") == 422
+    }
+}
+
+test "anyone can leave an org but its last owner" {
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        prepare()?
+        // Lena is only a member, who can't remove anyone else.
+        assert status(.Delete, "/orgs/1/members/2", "", 3) == 403
+        assert status(.Delete, "/orgs/1/members/me", "", 3) == 204
+        assert status(.Get, "/orgs/1", "", 3) == 404 && status(.Delete, "/orgs/1/members/me", "", 3) == 404
+        assert blood_tickets.database.value<u64>(sql"select count(*) from team_members where org_id = 1 and user_id = 3")? == 0
+        assert status(.Delete, "/orgs/1/members/me") == 409
+        assert status(.Patch, "/orgs/1/members/2", "{\"role\":\"OWNER\"}") == 200
+        assert status(.Delete, "/orgs/1/members/me") == 204
+        // Only that org.
+        assert status(.Get, "/orgs/2") == 200
     }
 }
 

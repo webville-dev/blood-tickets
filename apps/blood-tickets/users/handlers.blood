@@ -1,6 +1,6 @@
 namespace blood_tickets.users
 
-pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Random, Me } {
+pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Random, blood_tickets.limits.Limits, Me } {
     fn get() -> User fails { blood_tickets.database.Failed } { current()? }
 
     fn update(move input: validate.Input<Update>) -> User fails { http.Answered, blood_tickets.database.Failed } {
