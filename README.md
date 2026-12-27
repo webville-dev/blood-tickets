@@ -1,5 +1,7 @@
 # Blood tickets
 
+[![CI](https://github.com/webville-dev/blood-tickets/actions/workflows/ci.yml/badge.svg)](https://github.com/webville-dev/blood-tickets/actions/workflows/ci.yml)
+
 A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.25, to see how its HTTP routing works. What you send is saved in a SQLite file. Emails are shown in the terminal in place of being sent.
 
 ```sh

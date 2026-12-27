@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Installs the version `workspace.blood` asks for.
+      - uses: anomalyco/blood/.github/actions/setup-blood@427981f4d5a53da52eaa1f70b75170bd23c2de46 # v0.0.25
+      - run: blood check --frozen
+      - run: blood lint
+      - run: blood test
+      - run: blood build blood_tickets.main --release -o tickets
+      - name: Start it, log in and stop it
+        env:
+          DATABASE_PATH: ${{ runner.temp }}/tickets.db
+        run: |
+          ./tickets seed
+          ./tickets &
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 localhost:8080/api/ready
+          curl --fail --silent --show-error --output /dev/null localhost:8080/api/docs/openapi.json
+          curl --fail --silent --show-error --output /dev/null localhost:8080/api/auth/login \
+            --data '{"email":"tariro@example.com","password":"correct horse battery"}'
+          kill -INT %1
+          wait %1
