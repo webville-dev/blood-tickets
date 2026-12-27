@@ -15,9 +15,9 @@ pub struct Info {
 ///
 /// Not in a `const`: every edit to a type then rebuilds slowly, and a big API doesn't build at all.
 ///
-/// A mistake in the API stops the server from starting. [[check]] says which one.
-pub fn document(info: Info, contract: http.ApiContract, b: Builder) -> str {
-    let _ = sound(check(contract, b))
+/// Fails with what [[check]] finds, so a server with a mistake in its API doesn't start.
+pub fn document(info: Info, contract: http.ApiContract, b: Builder) -> str fails { Mistake } {
+    require_sound(contract, b)?
     openapi.internal.render(info, contract, b)
 }
 
@@ -28,18 +28,18 @@ pub struct Access {
     /// Its whole path, as `http` matches it: `/api/teams/{team}`.
     pub path: str,
     pub is_public: bool,
-    /// From `@openapi.operation(permission: ..)`, or empty.
-    pub permission: str,
+    /// From `@openapi.operation(permission: ..)`.
+    pub permission: Option<str>,
 }
 
 /// What every route says about who may use it, hidden ones too. Check requests against this, and
 /// the API can't let in anyone its document says it doesn't.
-pub fn access(contract: http.ApiContract, b: Builder) -> Vec<Access> {
-    let _ = sound(check(contract, b))
+pub fn access(contract: http.ApiContract, b: Builder) -> Vec<Access> fails { Mistake } {
+    require_sound(contract, b)?
     [
         Access {
             method: contract.endpoints[i].method, path: contract.endpoints[i].path.clone(),
-            is_public: contract.endpoints[i].is_public, permission: b.operations[i].permission.clone(),
+            is_public: contract.endpoints[i].is_public, permission: if b.operations[i].permission == "" { .None } else { .Some(b.operations[i].permission.clone()) },
         } for i in 0..b.operations.len()
     ]
 }
@@ -54,18 +54,27 @@ pub fn answer(document: str, if_none_match: Option<str>) -> http.Response {
     response.with_content_type("application/json").with_header("ETag", tag).with_header("Cache-Control", "private, no-cache")
 }
 
-/// What is wrong with the API's description, or an empty string. Assert that it is empty in a test,
-/// because a server that doesn't start only says `requires_violation`.
+/// What is wrong with how an API is described, such as two routes with one name.
+@derive(Eq, Show)
+pub struct Mistake { pub problem: str }
+
+/// What is wrong with the API's description, or an empty string. Assert that it is empty in a test, to
+/// hear of a mistake before the server doesn't start. It is text because that is what a failed
+/// `assert` shows.
 pub fn check(contract: http.ApiContract, b: Builder) -> str {
-    if b.problem != "" { return b.problem.clone() }
+    if b.problem is .Some(problem) { return problem.clone() }
     if contract.endpoints.len() != b.operations.len() {
         return "http has ${contract.endpoints.len()} routes but openapi found ${b.operations.len()}"
     }
     for i in 0..b.operations.len() {
-        if contract.endpoints[i].operation != b.operations[i].function { return "http and openapi disagree on the route `${b.operations[i].function}`" }
+        if contract.endpoints[i].operation != b.operations[i].function {
+            return "http and openapi disagree on the route `${b.operations[i].function}`"
+        }
     }
     ""
 }
 
-/// No route is described twice, left out or named like another. See [[check]].
-priv fn sound(problem: str) -> bool requires problem == "" { true }
+priv fn require_sound(contract: http.ApiContract, b: Builder) fails { Mistake } {
+    let problem = check(contract, b)
+    if problem != "" { fail Mistake { problem } }
+}

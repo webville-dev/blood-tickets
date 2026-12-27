@@ -88,11 +88,11 @@ layer Live: Api {
     fn stock() -> Lookalike { Lookalike { id: 4 } }
 }
 
-priv fn spec() -> str { openapi.document(openapi.Info { title: "Shop", version: "1", bearer: true }, Api.contract(), Api.description()) }
+priv fn spec() -> str fails { openapi.Mistake } { openapi.document(openapi.Info { title: "Shop", version: "1", bearer: true }, Api.contract(), Api.description())? }
 
 /// The JSON under a path of keys.
-priv fn at(path: Vec<str>) -> str fails { std.json.Bad } {
-    let json = spec()
+priv fn at(path: Vec<str>) -> str fails { std.json.Bad, openapi.Mistake } {
+    let json = spec()?
     for key in path {
         let inner = std.text.from_utf8(std.json.Cursor.new(json).field(key)?.raw()?.to_vec()) ?? ""
         json = inner
@@ -145,7 +145,7 @@ test "a route says which permission it needs and what its errors mean" {
 
 test "a hidden route works, but neither it nor its types are described" {
     assert openapi.check(Api.contract(), Api.description()) == ""
-    assert !spec().contains("/stock")
+    assert !spec()?.contains("/stock")
     provide { Live, Api.App } { assert http.call(.Get, "/stock").body == .Text("{\"id\":4}") }
 }
 
@@ -224,6 +224,11 @@ test "each use of a generic type is a type of its own" {
 
 test "an enum that carries data without a tag is a mistake" {
     assert openapi.check(Untold.contract(), Untold.description()) == "`openapi.shop.Untagged` carries data, so it needs `@std.Json(tag: \"type\")` for openapi to describe it"
+}
+
+test "an API with a mistake in it has no document" {
+    let found = try { openapi.document(openapi.Info { title: "Shop", version: "1" }, Raw.contract(), Raw.description())? } catch { openapi.Mistake { problem } => problem }
+    assert found == openapi.check(Raw.contract(), Raw.description())
 }
 
 test "two things with one name are a mistake, not a silent `_1`" {

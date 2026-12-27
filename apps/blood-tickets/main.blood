@@ -32,6 +32,10 @@ pub fn main() -> u8 fails { http.RouteConflict, ratelimit.Error, sql.Error } {
                     std.Log.error("The server can't run: ${kind}")
                     1
                 },
+                openapi.Mistake { problem } => {
+                    std.Log.error("The API can't be described: ${problem}")
+                    1
+                },
                 sql.Error.MigrationMismatch { version } => {
                     std.Log.error("Migration ${version} was changed after it ran on this database. Undo that, and add a new migration instead")
                     1

@@ -54,10 +54,10 @@ pub service Api {
 }
 
 /// The API's description. Each call writes it again, so keep what it returns.
-pub fn document() -> str {
+pub fn document() -> str fails { openapi.Mistake } {
     openapi.document(
         openapi.Info { title: "Tickets API", version: "0.1.0", bearer: true }, Api.contract(), Api.description(),
-    )
+    )?
 }
 
 pub layer Live(document: str): Api needs { Services } {

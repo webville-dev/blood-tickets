@@ -1,7 +1,9 @@
 namespace blood_tickets.server
 
 /// Who may use each route, from what the routes themselves say.
-priv fn access() -> Vec<openapi.Access> { openapi.access(blood_tickets.Api.contract(), blood_tickets.Api.description()) }
+priv fn access() -> Vec<openapi.Access> fails { openapi.Mistake } {
+    openapi.access(blood_tickets.Api.contract(), blood_tickets.Api.description())?
+}
 
 /// Everything an org owns is under this.
 priv const ORG: str = "/api/orgs/{org}"
@@ -27,14 +29,14 @@ priv fn admit(req: http.Request, access: Vec<openapi.Access>) -> Who needs { blo
     let user = blood_tickets.auth.owner(token_hash)? ?? fail http.Answered {
         answer: http.Response.status_problem(401).with_header("WWW-Authenticate", "Bearer"),
     }
-    let permission = if rule is .Some(found) { found.permission.clone() } else { "" }
+    let needed: Option<str> = if rule is .Some(found) { found.permission.clone() } else { .None }
     if std.text.starts_with(route, ORG) {
         let org = std.text.parse_u64(req.param(0) ?? "") ?? fail http.Answered { answer: http.Response.status_problem(404) }
         let role = blood_tickets.members.role(org, user)? ?? fail http.Answered { answer: http.Response.status_problem(404) }
-        if permission != "" && !role.permissions().any({ p => blood_tickets.database.name_of(p) == permission }) {
+        if needed is .Some(permission) && !role.permissions().any({ p => blood_tickets.database.name_of(p) == permission }) {
             fail http.Answered { answer: http.problem(403, "This needs the `${permission}` permission") }
         }
-    } else if permission != "" {
+    } else if needed.is_some() {
         // Roles are only held in an org, so nobody has a permission anywhere else.
         fail http.Answered { answer: http.Response.status_problem(403) }
     }

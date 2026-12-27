@@ -4,7 +4,7 @@ pub fn begin_rules(mut b: openapi.Builder, path: str) -> bool { b.begin_rules(pa
 
 /// `name` is what the rules call the field, which has to be its name in JSON.
 pub fn describe_field(mut b: openapi.Builder, path: str, field: str, name: str, keywords: str) {
-    let wire = b.wire_name(path, field)
+    let .Some(wire) = b.wire_name(path, field) else { return }
     if wire != name {
         b.report("validate calls `${path}.${field}` `${name}`, but it is `${wire}` in JSON; set `name` or `rename_all` in its `@validate.Rules`")
     }

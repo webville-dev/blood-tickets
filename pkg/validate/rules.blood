@@ -45,7 +45,8 @@ pub trait Rules {
     fn check(x: Self, mut p: Problems)
     /// What a `together` function looks like, and how it is called.
     fn together(x: Self, mut p: Problems)
-    /// What a `custom` function looks like.
+    /// What a `custom` function looks like. It returns text because Blood doesn't take one that
+    /// returns an `Option` in an attribute.
     fn custom(text: str) -> str
     /// Finds what it can in JSON that didn't decode, so one wrong type doesn't hide the rest.
     fn inspect(c: std.json.Cursor, mut p: Problems)

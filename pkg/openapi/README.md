@@ -35,10 +35,10 @@ pub service Api {
     fn teams(mut r: http.At<app.teams.Api.Routes>) -> http.Response
 }
 
-pub fn document() -> str {
+pub fn document() -> str fails { openapi.Mistake } {
     openapi.document(
         openapi.Info { title: "App", version: "1.0.0", bearer: true }, Api.contract(), Api.description(),
-    )
+    )?
 }
 
 test "every route is described once, under its own name" {
@@ -46,7 +46,7 @@ test "every route is described once, under its own name" {
 }
 ```
 
-Keep the test: a mistake also stops the server from starting, but then all it says is `requires_violation`.
+Keep the test. A mistake, such as two routes with one name, also makes `document()` fail with an `openapi.Mistake` that says what it is, but only once the server starts.
 
 Call `document()` once, when the server starts, and hand what it returns to the layer that serves it. Don't put it in a `const`. Blood would then write it while compiling: every edit to a type rebuilds slowly, and an API with several hundred types doesn't build at all.
 

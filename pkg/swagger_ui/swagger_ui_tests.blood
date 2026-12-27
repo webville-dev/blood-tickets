@@ -11,16 +11,18 @@ service Api {
     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
 }
 
-priv fn spec() -> str { openapi.document(openapi.Info { title: "Shop", version: "1" }, Api.contract(), Api.description()) }
+priv fn spec() -> str fails { openapi.Mistake } { openapi.document(openapi.Info { title: "Shop", version: "1" }, Api.contract(), Api.description())? }
 
-layer Live: Api {
+layer Live: Api fails { openapi.Mistake } {
+    let document: str = spec()?;
+
     fn products() -> str { "" }
     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
-        provide { swagger_ui.Page("Tea & <cake>", spec()) } { swagger_ui.Api.handle(mut r) }
+        provide { swagger_ui.Page("Tea & <cake>", document) } { swagger_ui.Api.handle(mut r) }
     }
 }
 
-priv fn get(path: str, headers: str = "") -> http.Response {
+priv fn get(path: str, headers: str = "") -> http.Response fails { openapi.Mistake } {
     provide { Live, Api.App } { http.call(.Get, path, headers, "") }
 }
 
@@ -36,24 +38,24 @@ priv fn links(page: str) -> Vec<str> {
 }
 
 test "the page finds its files and its document from where it is mounted" {
-    let page = get("/api/docs")
+    let page = get("/api/docs")?
     assert page.status == 200
     let html = text(page)
     assert html.contains("<title>Tea &amp; &lt;cake&gt;</title>")
     let found = links(html)
     assert found.len() == 3
     for link in found {
-        let file = get("/api/${link}", "Accept-Encoding: br, gzip\r\n")
+        let file = get("/api/${link}", "Accept-Encoding: br, gzip\r\n")?
         assert file.status == 200
         assert header(file, "Content-Encoding") == "gzip"
         assert header(file, "Cache-Control").contains("immutable")
     }
     assert html.contains("data-document=\"docs/openapi.json\"")
-    assert get("/api/docs/openapi.json").status == 200
+    assert get("/api/docs/openapi.json")?.status == 200
 }
 
 test "the page runs no script of its own, and loads nothing from elsewhere" {
-    let page = get("/api/docs")
+    let page = get("/api/docs")?
     let html = text(page)
     assert !html.contains("://") && !html.contains("<style") && !html.contains("<script>")
     let policy = header(page, "Content-Security-Policy")
@@ -61,17 +63,17 @@ test "the page runs no script of its own, and loads nothing from elsewhere" {
 }
 
 test "a file is unzipped for a client that can't, and an old address isn't kept" {
-    let plain = get("/api/docs/assets/start.js?v=old", "Accept-Encoding: gzip;q=0\r\n")
+    let plain = get("/api/docs/assets/start.js?v=old", "Accept-Encoding: gzip;q=0\r\n")?
     assert header(plain, "Content-Encoding") == ""
     assert header(plain, "Cache-Control") == "no-cache"
     assert text(plain).contains("SwaggerUIBundle")
-    assert get("/api/docs/assets/other.js").status == 404
+    assert get("/api/docs/assets/other.js")?.status == 404
 }
 
 test "the document is sent once, and leaves out its own routes" {
-    let first = get("/api/docs/openapi.json")
+    let first = get("/api/docs/openapi.json")?
     assert first.body is .Text(json) && json.contains("\"/api/products\"") && !json.contains("docs")
-    let again = get("/api/docs/openapi.json", "If-None-Match: ${header(first, "ETag")}\r\n")
+    let again = get("/api/docs/openapi.json", "If-None-Match: ${header(first, "ETag")}\r\n")?
     assert again.status == 304 && again.body == .Empty
-    assert get("/api/docs/openapi.json", "If-None-Match: \"other\"\r\n").status == 200
+    assert get("/api/docs/openapi.json", "If-None-Match: \"other\"\r\n")?.status == 200
 }
