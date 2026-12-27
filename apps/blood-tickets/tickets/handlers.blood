@@ -28,7 +28,7 @@ pub layer Live: Api needs {
 
     fn get(number: u32) -> Ticket fails { std.NotFound, blood_tickets.database.Failed } { find(blood_tickets.projects.Current.get().id, number)? }
 
-    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed } {
+    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, Outdated, blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed } {
         let changes = input.valid()?
         let found = find(blood_tickets.projects.Current.open()?.id, number)?
         let before = found.clone()
@@ -44,6 +44,9 @@ pub layer Live: Api needs {
         changes.due_on.clone().apply(mut found.due_on)
         let made = changes_to(before, found)
         if made.len() == 0 { return found }
+        if changes.version is .Some(seen) {
+            if changed_since(found.id, seen, made)? { fail Outdated {} }
+        }
         found.updated_at = blood_tickets.clock.now()
         let _ = blood_tickets.database.run(sql"
             update tickets set
@@ -53,7 +56,7 @@ pub layer Live: Api needs {
             where id = ${found.id}
         ")?
         for change in made { record(found.id, change)? }
-        found
+        find(found.project_id, number)?
     }
 
     fn delete(number: u32) -> () fails { std.NotFound, blood_tickets.projects.Archived, blood_tickets.database.Failed } {

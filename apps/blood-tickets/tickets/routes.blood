@@ -21,7 +21,7 @@ pub service Api {
     @http.patch(path: "/{number}", summary: "Update a ticket")
     @http.body(input)
     @openapi.operation(permission: "tickets.update")
-    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed }
+    fn update(number: u32, move input: validate.Input<Update>) -> Ticket fails { std.NotFound, Outdated, blood_tickets.projects.Archived, http.Answered, blood_tickets.database.Failed }
 
     @http.delete(path: "/{number}", summary: "Delete a ticket")
     @openapi.operation(permission: "tickets.delete")

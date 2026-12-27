@@ -94,6 +94,7 @@ A 429 has a `Retry-After` header with the seconds to wait. The right password or
 - **Names:** JSON fields and query values are camelCase. Values such as `in_progress` are snake_case, and roles are capitals.
 - **Lists:** `?page=2&perPage=20`, up to 100 at a time, answered as `{ items, page, perPage, total }`.
 - **Updates:** leaving a field out keeps it, and `null` clears it. A field that can't be empty refuses `null`.
+- **Two people editing a ticket:** send its `version` back with an update. If someone changed one of the same fields since then, the answer is 409 and nothing is saved: read the ticket again and let the person choose. Changes to other fields don't clash. Only a new description must have a `version`, because the history keeps the old value of everything else.
 - **People:** a ticket's `assignee` and a comment's `author` come with their name and avatar, not only an ID.
 
 | Status | When |
@@ -102,7 +103,7 @@ A 429 has a `Retry-After` header with the seconds to wait. The right password or
 | 401 | No login, one that ended, or a wrong password |
 | 403 | You're in the org, but your role or this row doesn't let you do this |
 | 404 | It doesn't exist, or it's in an org you aren't in |
-| 409 | It clashes with how things are now: the last owner, an archived project, a team that still has projects |
+| 409 | It clashes with how things are now: the last owner, an archived project, a team that still has projects, a ticket field someone else just changed |
 | 410 | An emailed link or invitation no longer works |
 | 422 | Something in the body is wrong, field by field. This includes a slug, key or email that is taken |
 | 429 | Too many tries: wait for as long as `Retry-After` says |

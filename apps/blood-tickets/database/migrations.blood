@@ -15,6 +15,7 @@ pub fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 2, name: "orgs", up: ORGS },
         sql.Migration { version: 3, name: "teams and projects", up: PROJECTS },
         sql.Migration { version: 4, name: "tickets", up: TICKETS },
+        sql.Migration { version: 5, name: "ticket versions", up: TICKET_VERSIONS },
     ]
 }
 
@@ -156,4 +157,15 @@ create table comments (
     edited_at text
 ) strict;
 create index comments_ticket on comments (ticket_id);
+"""
+
+/// A ticket's version is the ID of the last thing in its history. It is kept on the ticket because
+/// looking it up for each one made lists 50% slower.
+///
+/// Tickets from before this start at the newest ID in anyone's history, which works as well: only
+/// later changes are compared with it. Finding each ticket's own took over 45 seconds for 20,000,
+/// because `sql.sqlite` is slow at an `update` that looks something up for every row.
+priv const TICKET_VERSIONS: str = """
+alter table tickets add column version integer not null default 0;
+update tickets set version = (select coalesce(max(id), 0) from ticket_events);
 """

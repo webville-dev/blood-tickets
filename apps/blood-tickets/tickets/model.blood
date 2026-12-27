@@ -26,6 +26,8 @@ pub struct Ticket {
     @openapi.Schema(format: "date") due_on: Option<str>,
     @openapi.Schema(format: "date-time") created_at: str,
     @openapi.Schema(format: "date-time") updated_at: str,
+    /// Goes up with every change. Send it back with an update to not overwrite someone else's.
+    version: u64,
 }
 
 @derive(std.Json, openapi.Schema, validate.Rules)
@@ -42,8 +44,11 @@ pub struct New {
 
 @derive(std.Json, openapi.Schema, validate.Rules)
 @std.Json(rename_all: "camelCase")
-@validate.Rules(rename_all: "camelCase")
+@validate.Rules(rename_all: "camelCase", together: says_what_it_replaces)
 pub struct Update {
+    /// The ticket's `version` when you read it. The update is refused if a field it changes was
+    /// changed since; other fields don't matter. A new description needs it.
+    version: Option<u64>,
     @validate.Rules(not_null: true, min_length: 1, max_length: 255) title: std.FieldPatch<str> = .Unchanged,
     @validate.Rules(max_length: 10000) description: std.FieldPatch<str> = .Unchanged,
     @validate.Rules(not_null: true) status: std.FieldPatch<Status> = .Unchanged,
@@ -51,6 +56,16 @@ pub struct Update {
     assignee_id: std.FieldPatch<u64> = .Unchanged,
     @openapi.Schema(format: "date") @validate.Rules(custom: blood_tickets.rules.day) due_on: std.FieldPatch<str> = .Unchanged,
 }
+
+/// The history has the old value of everything else, but an overwritten description is gone.
+priv fn says_what_it_replaces(x: Update, mut p: validate.Problems) {
+    if x.version.is_none() && !(x.description is .Unchanged) { p.add("version", "is required to change the description") }
+}
+
+/// Someone changed the same field since the `version` you sent. Read the ticket again.
+@derive(Copy, openapi.Error)
+@openapi.Error(status: 409)
+pub struct Outdated {}
 
 @derive(http.Query, openapi.Params)
 pub struct Filter {

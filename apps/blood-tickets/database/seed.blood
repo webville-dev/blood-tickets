@@ -57,6 +57,7 @@ pub fn seed() needs { Queries, std.sys.Clock } fails { Failed } {
             (1, 1, '2026-12-02T09:00:00Z', 'assignee_changed', null, null, 2),
             (1, 2, '2026-12-03T09:00:00Z', 'status_changed', 'todo', 'in_progress', null)
     ")?
+    let _ = run(sql"update tickets set version = (select max(e.id) from ticket_events e where e.ticket_id = tickets.id)")?
     let _ = run(sql"
         insert into comments (id, ticket_id, author_id, body, created_at) values
             (1, 1, 1, 'Per key or per org?', ${then}), (2, 1, 2, 'Per key for now.', ${then}),

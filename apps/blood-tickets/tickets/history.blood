@@ -12,36 +12,53 @@ priv fn changes_to(old: Ticket, new: Ticket) -> Vec<Change> {
     out
 }
 
-/// Adds to a ticket's history that you changed it.
+/// What a change is stored as.
+priv fn kind_of(change: Change) -> str {
+    match change {
+        .Created => "created",
+        .TitleChanged { .. } => "title_changed",
+        .DescriptionChanged => "description_changed",
+        .StatusChanged { .. } => "status_changed",
+        .PriorityChanged { .. } => "priority_changed",
+        .AssigneeChanged { .. } => "assignee_changed",
+        .DueOnChanged { .. } => "due_on_changed",
+    }
+}
+
+/// Whether anything in `changes` was also changed after a version of the ticket. A version is the ID
+/// of the last thing in its history.
+priv fn changed_since(ticket: u64, version: u64, changes: Vec<Change>) -> bool needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    let same = sql.in_list(sql"kind", [kind_of(c) for c in changes])
+    blood_tickets.database.value<bool>(sql"select exists (select 1 from ticket_events where ticket_id = ${ticket} and id > ${version} and ${same})")?
+}
+
+/// Adds to a ticket's history that you changed it, which makes it a new version.
 priv fn record(ticket: u64, change: Change) needs { blood_tickets.database.Queries, blood_tickets.users.Me, std.sys.Clock } fails { blood_tickets.database.Failed } {
-    let kind = "created"
     let (old_text, new_text): (Option<str>, Option<str>) = (.None, .None)
     let (old_user, new_user): (Option<u64>, Option<u64>) = (.None, .None)
     match change {
-        .Created => (),
-        .TitleChanged { from, to } => { kind = "title_changed"; old_text = .Some(from.clone()); new_text = .Some(to.clone()) },
-        .DescriptionChanged => { kind = "description_changed" },
+        .Created | .DescriptionChanged => (),
+        .TitleChanged { from, to } => { old_text = .Some(from.clone()); new_text = .Some(to.clone()) },
         .StatusChanged { from, to } => {
-            kind = "status_changed"
             old_text = .Some(blood_tickets.database.name_of(from))
             new_text = .Some(blood_tickets.database.name_of(to))
         },
         .PriorityChanged { from, to } => {
-            kind = "priority_changed"
             old_text = .Some(blood_tickets.database.name_of(from))
             new_text = .Some(blood_tickets.database.name_of(to))
         },
         .AssigneeChanged { from, to } => {
-            kind = "assignee_changed"
             old_user = from.clone().map({ move who => who.id })
             new_user = to.clone().map({ move who => who.id })
         },
-        .DueOnChanged { from, to } => { kind = "due_on_changed"; old_text = from.clone(); new_text = to.clone() },
+        .DueOnChanged { from, to } => { old_text = from.clone(); new_text = to.clone() },
     }
-    let _ = blood_tickets.database.run(sql"
+    let version = blood_tickets.database.add(sql"
         insert into ticket_events (ticket_id, user_id, at, kind, old_text, new_text, old_user_id, new_user_id)
-        values (${ticket}, ${blood_tickets.users.Me.id()}, ${blood_tickets.clock.now()}, ${kind}, ${old_text}, ${new_text}, ${old_user}, ${new_user})
+        values (${ticket}, ${blood_tickets.users.Me.id()}, ${blood_tickets.clock.now()}, ${kind_of(change)}, ${old_text}, ${new_text}, ${old_user}, ${new_user})
+        returning id
     ")?
+    let _ = blood_tickets.database.run(sql"update tickets set version = ${version} where id = ${ticket}")?
 }
 
 @derive(sql.Row)

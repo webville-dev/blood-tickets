@@ -6,6 +6,10 @@ priv fn patched(body: str) -> Ticket needs { http.App } fails { std.NotFound, st
     std.json.decode<Ticket>(json)?
 }
 
+priv fn patch_status(user: u64, body: str) -> u16 needs { http.App } {
+    http.call(.Patch, "/api/orgs/1/projects/1/tickets/1", blood_tickets.as_user(user), body).status
+}
+
 /// The keys of the tickets a search finds, in order.
 priv fn found(query: str) -> Vec<str> needs { http.App } fails { std.NotFound, std.json.Bad } {
     let http.Body.Text(json) = http.call(.Get, "/api/orgs/1/tickets?${query}", blood_tickets.as_user(1)).body else { fail std.NotFound {} }
@@ -18,6 +22,24 @@ test "a ticket moves on without losing its other fields" {
         let ticket = patched("{\"status\":\"done\"}")?
         assert ticket.status == Status.Done && ticket.title == "Add rate limits"
         assert ticket.assignee == .Some(blood_tickets.users.person(2)?) && ticket.due_on == .Some("2027-01-15")
+    }
+}
+
+test "two people editing the same ticket can't overwrite each other's words" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let opened = std.json.decode<Ticket>(sent(.Get, "/1"))?.version
+        // Sam moves the ticket and saves a description while you are still writing yours.
+        assert patch_status(2, "{\"status\":\"in_review\"}") == 200
+        assert patch_status(2, "{\"version\":${opened},\"description\":\"Sam's\"}") == 200
+        assert patch_status(1, "{\"version\":${opened},\"description\":\"Yours\",\"priority\":\"low\"}") == 409
+        let now = std.json.decode<Ticket>(sent(.Get, "/1"))?
+        assert now.description == .Some("Sam's") && now.priority == Priority.High && now.version > opened
+        // A field nobody else touched is fine, and so is trying again after reading it.
+        assert patch_status(1, "{\"version\":${opened},\"title\":\"Limit requests\"}") == 200
+        assert patched("{\"version\":${now.version},\"description\":\"Both\"}")?.version > now.version
+        // Forgetting the version can't lose a description either.
+        assert patch_status(1, "{\"description\":null}") == 422
     }
 }
 
