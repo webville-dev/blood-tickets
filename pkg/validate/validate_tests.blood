@@ -59,6 +59,13 @@ test "wrong types, missing fields, broken rules and list items are all reported 
     ]
 }
 
+test "a long list of mistakes gets a short answer" {
+    for item in ["7", "{\"name\":\"\",\"quantity\":0}"] {
+        let items = std.text.join([item.clone() for _ in 0..1000], ",")
+        assert problems("{\"email\":\"a@b.co\",\"items\":[${items}],\"arrivesOn\":3}")?.len() == 100
+    }
+}
+
 test "rules still run on a field that JSON spells differently" {
     assert problems("{\"email\":\"a@b.co\",\"items\":[],\"arrivesOn\":3,\"leavesOn\":400}")? == ["leavesOn: must be at most 365"]
 }

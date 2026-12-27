@@ -63,7 +63,10 @@ impl<T: Rules> Rules for Option<T> {
 
 impl<T: std.Json + Rules> Rules for Vec<T> {
     fn check(x: Vec<T>, mut p: Problems) {
-        for i in 0..x.len() { validate.internal.check_nested<T>(x[i], "${i}", mut p) }
+        for i in 0..x.len() {
+            if p.is_full() { return }
+            validate.internal.check_nested<T>(x[i], "${i}", mut p)
+        }
     }
     fn together(_x: Vec<T>, mut _p: Problems) {}
     fn custom(_text: str) -> str { "" }

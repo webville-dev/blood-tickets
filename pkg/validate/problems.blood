@@ -8,16 +8,23 @@ pub struct Problem {
     pub message: str,
 }
 
-/// Everything wrong with one body so far.
+/// How many problems one answer lists. A long list of mistakes would otherwise get an answer many
+/// times its own size.
+priv const MOST: u64 = 100
+
+/// What is wrong with one body so far, up to the first hundred problems.
 pub struct Problems {
-    pub list: Vec<Problem> = [],
+    priv list: Vec<Problem> = [],
     /// The path in front of each field while a nested value is checked.
     priv within: str = "",
 }
 
 pub fn Problems.add(mut p: Problems, field: str, message: str) {
-    p.list.push(Problem { field: "${p.within}${field}", message: message.clone() })
+    if !p.is_full() { p.list.push(Problem { field: "${p.within}${field}", message: message.clone() }) }
 }
+
+/// Whether any more problems would be left out, so there is no point in looking for them.
+pub fn Problems.is_full(p: Problems) -> bool { p.list.len() >= MOST }
 
 /// Puts `name.` in front of the fields added until [[Problems.leave]] is given what this returns.
 pub fn Problems.enter(mut p: Problems, name: str) -> u64 {

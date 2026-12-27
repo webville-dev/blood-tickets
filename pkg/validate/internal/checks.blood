@@ -147,7 +147,7 @@ pub fn check_nested<T: validate.Rules>(x: T, field: str, mut p: validate.Problem
 pub fn inspect_list<T: std.Json + validate.Rules>(c: std.json.Cursor, mut p: validate.Problems) {
     let items = c
     let i: u64 = 0
-    while (try { items.next_elem()? } catch { std.json.Bad { .. } => .None }) is .Some(item) {
+    while !p.is_full() && (try { items.next_elem()? } catch { std.json.Bad { .. } => .None }) is .Some(item) {
         let before = p.list.len()
         let depth = p.enter("${i}")
         validate.Rules.inspect<T>(item, mut p)
