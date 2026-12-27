@@ -195,3 +195,7 @@ All under `/api`:
 | `…/tickets/{number}/history` | GET |
 | `…/tickets/{number}/comments` | GET, POST |
 | `…/tickets/{number}/comments/{comment}` | PATCH, DELETE |
+
+## Licence
+
+[MIT](LICENSE). The Swagger UI files inside `pkg/swagger_ui` keep their own licence, Apache 2.0, which is in [`pkg/swagger_ui/licenses`](pkg/swagger_ui/licenses).
