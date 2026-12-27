@@ -2,13 +2,15 @@
 namespace blood_tickets.mail
 
 pub service Mail {
-    fn send(to: str, subject: str, text: str)
+    fn send(to: str, message: Message)
 }
 
 /// Logs emails in place of sending them, until there is a service that does. They hold tokens that
 /// let people in, so one is only shown in full to someone at a terminal.
 pub layer InLog(terminal: bool): Mail needs { std.Log } {
-    fn send(to: str, subject: str, text: str) {
-        if terminal { std.Log.info("Email to ${to}: ${subject}. ${text}") } else { std.Log.warn("An email wasn't sent: ${subject}") }
+    fn send(to: str, message: Message) {
+        let email = write(message)
+        // The log shows a line break as `\n`.
+        if terminal { std.Log.info("Email to ${to}: ${email.subject}. ${std.text.trim(email.text).replace("\n\n", " ")}") } else { std.Log.warn("An email wasn't sent: ${email.subject}") }
     }
 }

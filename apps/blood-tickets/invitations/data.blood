@@ -61,16 +61,16 @@ pub fn use_up(token: str, user: u64) -> u64 needs { blood_tickets.database.Queri
     found.org_id
 }
 
-/// Emails an invitation with a new token, which works for a week.
+/// Emails an invitation with a new token.
 priv fn send(id: u64) needs {
     blood_tickets.database.Queries, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail,
 } fails { blood_tickets.database.Failed } {
     let token = blood_tickets.secrets.token()?
     let _ = blood_tickets.database.run(sql"
         update invitations
-        set token_hash = ${blood_tickets.secrets.fingerprint(token)}, expires_at = ${blood_tickets.clock.after(7 * blood_tickets.clock.DAY)}
+        set token_hash = ${blood_tickets.secrets.fingerprint(token)}, expires_at = ${blood_tickets.clock.after(LASTS)}
         where id = ${id}
     ")?
     let sent = blood_tickets.database.one<Row>(select(sql"i.id = ${id}"))?
-    blood_tickets.mail.Mail.send(sent.email, "Join ${sent.org_name}", "${sent.inviter_name} invited you. Your token is ${token}")
+    blood_tickets.mail.Mail.send(sent.email, email(sent, token))
 }

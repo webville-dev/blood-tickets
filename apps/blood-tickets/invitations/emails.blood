@@ -1,0 +1,15 @@
+namespace blood_tickets.invitations
+
+/// How long an invitation works, in seconds.
+priv const LASTS: i64 = 7 * blood_tickets.clock.DAY
+
+priv fn email(to: Row, token: str) -> blood_tickets.mail.Message {
+    blood_tickets.mail.Message {
+        subject: "Join ${to.org_name}",
+        parts: [
+            .Text("${to.inviter_name} invited you to ${to.org_name}. To join, use this token:"),
+            .Code(token.clone()),
+            .Small("It works once, within 7 days. If you don't know ${to.inviter_name}, ignore this email."),
+        ],
+    }
+}

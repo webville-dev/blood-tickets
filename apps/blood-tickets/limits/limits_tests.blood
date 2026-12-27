@@ -33,15 +33,6 @@ test "after ten wrong passwords an account waits, even with the right one" {
     }
 }
 
-/// The tokens emailed since the last time.
-priv fn emailed(lines: log.Ring.Buffer) -> Vec<str> fails { std.NotFound } {
-    let tokens: Vec<str> = []
-    for line in lines.drain() {
-        if std.text.contains(line.msg, "token is ") { tokens.push(std.text.rsplit_once(line.msg, " ")?.after.clone()) }
-    }
-    tokens
-}
-
 test "a forgotten password sends three emails, then waits without saying so" {
     let lines = log.Ring.Buffer.new(100)
     defer lines.close()
@@ -49,18 +40,18 @@ test "a forgotten password sends three emails, then waits without saying so" {
         blood_tickets.prepare()?
         let forgot = "{\"email\":\"sam@example.com\"}"
         for _ in 0..5 { assert post("password/forgot", forgot).status == 204 }
-        let tokens = emailed(lines)?
+        let tokens = blood_tickets.emailed(lines)
         assert tokens.len() == 3
         std.sys.Clock.Test.advance(std.time.seconds(20 * 60))
         assert post("password/forgot", forgot).status == 204 && post("password/forgot", forgot).status == 204
-        let later = emailed(lines)?
+        let later = blood_tickets.emailed(lines)
         assert later.len() == 1
         // Wrong passwords before choosing a new one don't stop you from using it.
         for _ in 0..10 { let _ = log_in("sam@example.com", "wrong") }
         assert post("password/reset", "{\"token\":\"${later[0]}\",\"password\":\"a different password\"}").status == 204
         assert log_in("sam@example.com", "a different password").status == 200
         // That used the last link up, so asking again sends one.
-        assert post("password/forgot", forgot).status == 204 && emailed(lines)?.len() == 1
+        assert post("password/forgot", forgot).status == 204 && blood_tickets.emailed(lines).len() == 1
     }
 }
 

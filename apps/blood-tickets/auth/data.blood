@@ -29,10 +29,7 @@ priv enum Purpose { ResetPassword, VerifyEmail }
 /// Emails someone a link. An earlier one for the same thing stops working.
 priv fn send_link(user: u64, purpose: Purpose) needs { blood_tickets.Services } fails { blood_tickets.database.Failed } {
     let token = blood_tickets.secrets.token()?
-    let (subject, lasts) = match purpose {
-        .ResetPassword => ("Choose a new password", blood_tickets.clock.HOUR),
-        .VerifyEmail => ("Verify your email address", 7 * blood_tickets.clock.DAY),
-    }
+    let (message, lasts) = email(purpose, token)
     let _ = blood_tickets.database.run(sql"
         insert into email_links (token_hash, user_id, purpose, expires_at)
         values (
@@ -40,7 +37,7 @@ priv fn send_link(user: u64, purpose: Purpose) needs { blood_tickets.Services } 
         )
         on conflict (user_id, purpose) do update set token_hash = excluded.token_hash, expires_at = excluded.expires_at
     ")?
-    blood_tickets.mail.Mail.send(blood_tickets.users.account(user)?.email, subject, "Your token is ${token}")
+    blood_tickets.mail.Mail.send(blood_tickets.users.account(user)?.email, message)
 }
 
 @derive(Copy, sql.Row)

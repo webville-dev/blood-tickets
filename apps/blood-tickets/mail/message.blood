@@ -1,0 +1,84 @@
+namespace blood_tickets.mail
+
+/// What an email says. [[write]] makes both the plain text and the HTML from it, so they can't differ.
+pub struct Message { pub subject: str, pub parts: Vec<Part> }
+
+pub enum Part {
+    Text(str),
+    /// Something to copy, such as a token.
+    Code(str),
+    Button { label: str, link: str },
+    /// An aside, in small letters.
+    Small(str),
+}
+
+pub struct Written { pub subject: str, pub text: str, pub html: str }
+
+pub fn write(m: Message) -> Written {
+    let subject = one_line(m.subject)
+    let parts = [clean(p) for p in m.parts]
+    let text = std.text.join([as_text(p) for p in parts], "\n\n")
+    let html = layout(subject, [as_html(p) for p in parts])
+    Written { subject, text: "${text}\n", html: html.into_str() }
+}
+
+priv fn clean(p: Part) -> Part {
+    match p {
+        .Text(t) => .Text(one_line(t)),
+        .Code(t) => .Code(one_line(t)),
+        .Button { label, link } => .Button { label: one_line(label), link: one_line(link) },
+        .Small(t) => .Small(one_line(t)),
+    }
+}
+
+/// People choose the names in an email. With line breaks, one could add paragraphs that look like ours.
+priv fn one_line(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(text) { out.push_byte(if b < 32 || b == 127 { ' ' } else { b }) }
+    out.into_str_lossy()
+}
+
+priv fn as_text(p: Part) -> str {
+    match p {
+        .Text(t) | .Code(t) | .Small(t) => t.clone(),
+        .Button { label, link } => "${label}: ${link}",
+    }
+}
+
+/// Mail apps drop style sheets, and Outlook ignores the padding of a link, so each element has its own
+/// style and the button is a table.
+priv fn as_html(p: Part) -> html.Html {
+    match p {
+        .Text(t) => html"""
+            <p style="margin:0 0 20px;font-size:16px;line-height:24px">$t</p>
+            """,
+        .Code(t) => html"""
+            <p style="margin:0 0 20px;padding:14px 16px;background:#f4f4f5;border-radius:6px;font:15px/22px ui-monospace,Menlo,Consolas,monospace;word-break:break-all">$t</p>
+            """,
+        .Button { label, link } => html"""
+            <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px"><tr><td style="padding:12px 20px;background:#18181b;border-radius:6px">
+              <a href="$link" style="color:#ffffff;font-size:16px;font-weight:600;text-decoration:none">$label</a>
+            </td></tr></table>
+            """,
+        .Small(t) => html"""
+            <p style="margin:0 0 20px;color:#52525b;font-size:14px;line-height:20px">$t</p>
+            """,
+    }
+}
+
+priv fn layout(title: str, parts: Vec<html.Html>) -> html.Html {
+    html"""
+    <!doctype html>
+    <html lang="en">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>$title</title></head>
+    <body style="margin:0;background:#f4f4f5">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px"><tr><td style="padding:32px 32px 12px;color:#18181b;font-family:system-ui,-apple-system,'Segoe UI',sans-serif">
+          <h1 style="margin:0 0 20px;font-size:22px;line-height:28px">$title</h1>
+          $parts
+        </td></tr></table>
+      </td></tr></table>
+    </body>
+    </html>
+    """
+}

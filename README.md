@@ -28,11 +28,14 @@ Each feature has its own folder in `apps/blood-tickets`:
 | `routes.blood` | Its paths, as a `service` |
 | `handlers.blood` | What each route does, as a `layer` |
 | `data.blood` | Its queries |
+| `emails.blood` | What its emails say, for features that send any |
 | `scope.blood` | Which org, project or ticket the URL names, for features mounted under it |
 
-These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, `limits` counts tries, and `mail` stands in for an email service.
+These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, `limits` counts tries, and `mail` writes emails and stands in for the service that sends them.
 
 Each folder is also a namespace: files in `teams` start with `namespace blood_tickets.teams`, and other features write `blood_tickets.teams.find(org, team)`. Every feature uses the same names, `Api` for its routes, `Live` for its handlers, and `Current` for what the URL names. `rules.blood` holds the validation rules more than one feature uses, and `paging` splits lists into pages. Mark anything other features shouldn't call `priv`.
+
+An email is a `blood_tickets.mail.Message`: a subject and a list of `.Text`, `.Code`, `.Button` and `.Small` parts. Its plain text and its HTML are both made from that, and the look of every email is in `mail/message.blood`.
 
 ## Running it
 
