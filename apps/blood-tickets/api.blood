@@ -53,12 +53,14 @@ pub service Api {
     fn ready() -> str fails { blood_tickets.database.Failed }
 }
 
-/// The API's description, written while the app compiles.
-pub const SPEC: str = openapi.document(
-    openapi.Info { title: "Tickets API", version: "0.1.0", bearer: true }, Api.contract(), Api.description(),
-)
+/// The API's description. Each call writes it again, so keep what it returns.
+pub fn document() -> str {
+    openapi.document(
+        openapi.Info { title: "Tickets API", version: "0.1.0", bearer: true }, Api.contract(), Api.description(),
+    )
+}
 
-pub layer Live: Api needs { Services } {
+pub layer Live(document: str): Api needs { Services } {
     fn auth(mut r: http.At<blood_tickets.auth.Api.Routes>) -> http.Response {
         provide { blood_tickets.auth.Live } { blood_tickets.auth.Api.handle(mut r) }
     }
@@ -87,7 +89,7 @@ pub layer Live: Api needs { Services } {
     fn permissions() -> Vec<blood_tickets.access.Permission> { blood_tickets.access.Permission.all() }
 
     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
-        provide { swagger_ui.Page("Tickets API", SPEC) } { swagger_ui.Api.handle(mut r) }
+        provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.handle(mut r) }
     }
 
     fn health() -> str { "ok" }

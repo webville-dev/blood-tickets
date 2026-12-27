@@ -1,5 +1,5 @@
-/// `openapi`: an OpenAPI 3.1 document for a `@derive(http.Api)` service, written while the app
-/// compiles from the same types and routes that answer requests (`namespace openapi`).
+/// `openapi`: an OpenAPI 3.1 document for a `@derive(http.Api)` service, written from the same types
+/// and routes that answer requests (`namespace openapi`).
 Package {
     name: "openapi"
     src: "."

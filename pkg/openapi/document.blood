@@ -7,13 +7,15 @@ pub struct Info {
     pub bearer: bool = false,
 }
 
-/// The OpenAPI 3.1 document, as JSON. Keep it in a `const` and it is written while the app compiles:
+/// The OpenAPI 3.1 document, as JSON. Write it once, when the server starts, and keep it:
 ///
-///     pub const SPEC: str = openapi.document(
+///     let document: str = openapi.document(
 ///         openapi.Info { title: "Tickets", version: "1.0.0" }, Api.contract(), Api.description(),
 ///     )
 ///
-/// A mistake in the API then stops the build. [[check]] says which one.
+/// Not in a `const`: every edit to a type then rebuilds slowly, and a big API doesn't build at all.
+///
+/// A mistake in the API stops the server from starting. [[check]] says which one.
 pub fn document(info: Info, contract: http.ApiContract, b: Builder) -> str {
     let _ = sound(check(contract, b))
     openapi.internal.render(info, contract, b)
@@ -53,7 +55,7 @@ pub fn answer(document: str, if_none_match: Option<str>) -> http.Response {
 }
 
 /// What is wrong with the API's description, or an empty string. Assert that it is empty in a test,
-/// because a failed build only says `requires_violation`.
+/// because a server that doesn't start only says `requires_violation`.
 pub fn check(contract: http.ApiContract, b: Builder) -> str {
     if b.problem != "" { return b.problem.clone() }
     if contract.endpoints.len() != b.operations.len() {

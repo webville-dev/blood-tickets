@@ -1,6 +1,6 @@
 # openapi
 
-An OpenAPI 3.1 document for a `@derive(http.Api)` service, written while the app compiles from the same types and routes that answer requests.
+An OpenAPI 3.1 document for a `@derive(http.Api)` service, written from the same types and routes that answer requests.
 
 Add it to `deps` in your `package.blood`, beside `http`:
 
@@ -35,20 +35,24 @@ pub service Api {
     fn teams(mut r: http.At<app.teams.Api.Routes>) -> http.Response
 }
 
-pub const SPEC: str = openapi.document(
-    openapi.Info { title: "App", version: "1.0.0", bearer: true }, Api.contract(), Api.description(),
-)
+pub fn document() -> str {
+    openapi.document(
+        openapi.Info { title: "App", version: "1.0.0", bearer: true }, Api.contract(), Api.description(),
+    )
+}
 
 test "every route is described once, under its own name" {
     assert openapi.check(Api.contract(), Api.description()) == ""
 }
 ```
 
-Keep the test: a mistake also stops the build, but the build only says `requires_violation`.
+Keep the test: a mistake also stops the server from starting, but then all it says is `requires_violation`.
+
+Call `document()` once, when the server starts, and hand what it returns to the layer that serves it. Don't put it in a `const`. Blood would then write it while compiling: every edit to a type rebuilds slowly, and an API with several hundred types doesn't build at all.
 
 ## Serving it
 
-[`swagger_ui`](../swagger_ui/README.md) serves the document with a page to read and try it. To serve only the document:
+[`swagger_ui`](../swagger_ui/README.md) serves the document with a page to read and try it. To serve only the document, from a `layer Live(document: str): Api`:
 
 ```blood
 @http.get(path: "/openapi.json", public: true)
@@ -56,7 +60,7 @@ Keep the test: a mistake also stops the build, but the build only says `requires
 @openapi.hidden
 fn spec(if_none_match: Option<str>) -> http.Response
 
-fn spec(if_none_match: Option<str>) -> http.Response { openapi.answer(SPEC, if_none_match) }
+fn spec(if_none_match: Option<str>) -> http.Response { openapi.answer(document, if_none_match) }
 ```
 
 `openapi.answer` lets browsers keep it until it changes. `@openapi.hidden`, on a route or a whole service, leaves it and the types only it uses out of the document.

@@ -15,7 +15,7 @@ Log in as `tariro@example.com`, who owns org 1 and is a member of org 2, `sam@ex
 | Folder | What's in it |
 |---|---|
 | `apps/blood-tickets` | The API |
-| [`pkg/openapi`](pkg/openapi/README.md) | Describes an API as OpenAPI 3.1 while it compiles |
+| [`pkg/openapi`](pkg/openapi/README.md) | Describes an API as OpenAPI 3.1, from its types and routes |
 | [`pkg/swagger_ui`](pkg/swagger_ui/README.md) | The page to read and try an API |
 | [`pkg/validate`](pkg/validate/README.md) | Checks request bodies with rules written on their fields |
 

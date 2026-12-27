@@ -16,12 +16,14 @@ pub service Api {
     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
 }
 
-pub layer Live: Api {
+pub layer Live(document: str): Api {
     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
-        provide { swagger_ui.Page("Tickets API", SPEC) } { swagger_ui.Api.handle(mut r) }
+        provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.handle(mut r) }
     }
 }
 ```
+
+`document` is what [`openapi.document`](../openapi/README.md) returned when the server started.
 
 | Path | |
 |---|---|
@@ -38,7 +40,7 @@ Everyone, unless `docs` says otherwise. Whatever it checks covers all three path
 ```blood
 fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
     if !allowed(r.req) { return http.Response.status_problem(404) }
-    provide { swagger_ui.Page("Tickets API", SPEC) } { swagger_ui.Api.handle(mut r) }
+    provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.handle(mut r) }
 }
 ```
 

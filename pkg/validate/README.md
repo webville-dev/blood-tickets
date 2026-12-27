@@ -47,7 +47,7 @@ fn create(move input: validate.Input<New>) -> Team fails { http.Answered } {
 - An absent `Option`, or a `std.FieldPatch` that isn't `Set`, passes every rule.
 - For an update that can clear a field, write `note: std.FieldPatch<str> = .Unchanged`. `null` clears it and leaving it out keeps it. Add `not_null: true` to refuse `null`. An `Option` can't tell those apart.
 - A field whose type has rules is checked too, and so is a list of them: `items.2.quantity`.
-- If `@std.Json` renames fields, repeat it here with `name: ".."` or `rename_all: "camelCase"`. When the API is described with `openapi`, a mismatch stops the build.
+- If `@std.Json` renames fields, repeat it here with `name: ".."` or `rename_all: "camelCase"`. When the API is described with `openapi`, `openapi.check` reports a mismatch.
 - `min_length`, `max_length`, `min`, `max`, `email` and `not_null` appear in the `openapi` document. `custom` and `together` don't.
 
 ## Not yet
