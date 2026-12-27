@@ -2,15 +2,15 @@ namespace validate
 
 @derive(Copy, std.Json)
 @std.Json(rename_all: "snake_case")
-enum Size { Small, ExtraLarge }
+priv enum Size { Small, ExtraLarge }
 
 @derive(std.Json, Rules)
-struct Item { @validate.Rules(min_length: 1) name: str, @validate.Rules(min: 1, max: 9) quantity: u64 }
+priv struct Item { @validate.Rules(min_length: 1) name: str, @validate.Rules(min: 1, max: 9) quantity: u64 }
 
 @derive(std.Json, Rules)
 @std.Json(rename_all: "camelCase")
 @validate.Rules(together: leaves_after_arriving, rename_all: "camelCase")
-struct Booking {
+priv struct Booking {
     @validate.Rules(email: true, message: "Enter your email") email: str,
     @validate.Rules(custom: capital) code: Option<str>,
     size: Size = Size.Small,
@@ -83,10 +83,10 @@ test "a rule about two fields runs once each of them is right" {
 test "a body that isn't an object says so" { assert problems("[]")? == [": must be an object"] }
 
 @derive(std.Json, openapi.Schema, Rules)
-struct Renamed { @std.Json(rename: "fullName") @validate.Rules(min_length: 1) name: str }
+priv struct Renamed { @std.Json(rename: "fullName") @validate.Rules(min_length: 1) name: str }
 
 @derive(http.Api, openapi.Operations)
-service Forms {
+priv service Forms {
     @http.post(path: "/")
     fn send(move input: Input<Renamed>) -> () fails { http.Answered }
 }

@@ -64,9 +64,9 @@ pub fn reject(field: str, message: str) -> http.Answered {
     rejected(move p)
 }
 
-pub fn rejected(move p: Problems) -> http.Answered {
+priv fn rejected(move p: Problems) -> http.Answered {
     http.Answered {
-        answer: http.Response.problem_json(422, Rejection { title: "Some fields need fixing", status: 422, errors: p.list.clone() }),
+        answer: http.Response.problem_json(422, Rejection { title: "Some fields need fixing", status: 422, errors: p.list }),
     }
 }
 

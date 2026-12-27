@@ -3,7 +3,7 @@ namespace swagger_ui.shop
 
 @derive(http.Api, openapi.Operations)
 @http.api(prefix: "/api")
-service Api {
+priv service Api {
     @http.get(path: "/products")
     fn products() -> str
     @http.mount(path: "/docs")
@@ -13,7 +13,7 @@ service Api {
 
 priv fn spec() -> str fails { openapi.Mistake } { openapi.document(openapi.Info { title: "Shop", version: "1" }, Api.contract(), Api.description())? }
 
-layer Live: Api fails { openapi.Mistake } {
+priv layer Live: Api fails { openapi.Mistake } {
     let document: str = spec()?;
 
     fn products() -> str { "" }

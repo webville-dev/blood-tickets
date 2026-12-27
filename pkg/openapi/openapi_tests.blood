@@ -4,19 +4,19 @@ namespace openapi.shop
 
 @derive(Copy, std.Json, openapi.Schema, openapi.Param)
 @std.Json(rename_all: "snake_case")
-enum Sort { Newest, BestSelling }
+priv enum Sort { Newest, BestSelling }
 
-type Limit = u64 where self >= 1 && self <= 100
+priv type Limit = u64 where self >= 1 && self <= 100
 
 @derive(Copy, openapi.Param)
-struct PageSize { value: Limit }
+priv struct PageSize { value: Limit }
 
-type Stars = u64 where self >= 1 && self <= 5
+priv type Stars = u64 where self >= 1 && self <= 5
 
 /// Something for sale.
 @derive(std.Json, openapi.Schema)
 @std.Json(rename_all: "camelCase")
-struct Product {
+priv struct Product {
     /// Out of five, from people who bought it.
     average_stars: Stars,
     /// Sold with it.
@@ -28,10 +28,10 @@ struct Product {
 /// Out of ink.
 @derive(Copy, openapi.Error)
 @openapi.Error(status: 503)
-struct NoPrinter {}
+priv struct NoPrinter {}
 
 @derive(Copy, openapi.Error)
-enum Refused {
+priv enum Refused {
     /// Nothing is left.
     @openapi.Error(status: 409) SoldOut,
     @openapi.Error(status: 403) Banned,
@@ -39,12 +39,12 @@ enum Refused {
 
 @derive(std.Json, openapi.Schema)
 @std.Json(rename_all: "camelCase")
-struct Page<T> { items: Vec<T>, per_page: u64 }
+priv struct Page<T> { items: Vec<T>, per_page: u64 }
 
 /// Something that happened to an order.
 @derive(std.Json, openapi.Schema)
 @std.Json(tag: "type", rename_all: "camelCase")
-enum Event {
+priv enum Event {
     Placed,
     /// It left the shop.
     SentOut { @openapi.Schema(format: "date") on: str, courier: Option<str> },
@@ -53,7 +53,7 @@ enum Event {
 priv const USUAL: PageSize = PageSize { value: 20 }
 
 @derive(http.Query, openapi.Params)
-struct Filter {
+priv struct Filter {
     /// Newest first.
     sort: Sort = Sort.Newest,
     @http.Query(rename: "perPage") per_page: PageSize = USUAL,
@@ -62,7 +62,7 @@ struct Filter {
 
 @derive(http.Api, openapi.Operations)
 @openapi.group(name: "products")
-service Api {
+priv service Api {
     @http.get(path: "/products", public: true)
     @http.headers(request_id: "X-Request-Id")
     fn list(sort: Option<Sort>, limit: PageSize, tag: Vec<str>, request_id: Option<str>) -> Vec<Product>
@@ -80,7 +80,7 @@ service Api {
     fn stock() -> Lookalike
 }
 
-layer Live: Api {
+priv layer Live: Api {
     fn list(_sort: Option<Sort>, _limit: PageSize, _tag: Vec<str>, _request_id: Option<str>) -> Vec<Product> { [] }
     fn buy(_product: u64, _input: Product) -> () fails { Refused } { fail .SoldOut }
     fn label(_product: u64) -> str { "Tent" }
@@ -151,10 +151,10 @@ test "a hidden route works, but neither it nor its types are described" {
 
 @derive(Copy, std.Json, openapi.Schema)
 @openapi.Schema(name: "ShopProduct")
-struct Lookalike { id: u64 }
+priv struct Lookalike { id: u64 }
 
 @derive(http.Api, openapi.Operations)
-service Clashing {
+priv service Clashing {
     @http.get(path: "/a")
     fn a() -> Product
     @http.get(path: "/b")
@@ -162,7 +162,7 @@ service Clashing {
 }
 
 @derive(http.Api, openapi.Operations)
-service Repeating {
+priv service Repeating {
     @http.get(path: "/a")
     fn a() -> ()
     @http.get(path: "/b")
@@ -171,37 +171,37 @@ service Repeating {
 }
 
 @derive(std.Json, openapi.Schema)
-enum Untagged { Nothing, Something { size: u64 } }
+priv enum Untagged { Nothing, Something { size: u64 } }
 
 @derive(http.Api, openapi.Operations)
-service Untold {
+priv service Untold {
     @http.get(path: "/a")
     fn a() -> Untagged
 }
 
 @derive(std.Json, openapi.Schema)
-struct Parcel { @std.Json(raw) label: str }
+priv struct Parcel { @std.Json(raw) label: str }
 
 @derive(std.Json, openapi.Schema)
-struct Size { grams: u64 }
+priv struct Size { grams: u64 }
 
 @derive(std.Json, openapi.Schema)
-struct Flattened { @std.Json(flatten) size: Size }
+priv struct Flattened { @std.Json(flatten) size: Size }
 
 @derive(http.Api, openapi.Operations)
-service Raw {
+priv service Raw {
     @http.get(path: "/a")
     fn a() -> Parcel
 }
 
 @derive(http.Api, openapi.Operations)
-service Flat {
+priv service Flat {
     @http.get(path: "/a")
     fn a() -> Flattened
 }
 
 @derive(http.Api, openapi.Operations)
-service Pages {
+priv service Pages {
     @http.get(path: "/a")
     fn a() -> Page<Size>
     @http.get(path: "/b")
