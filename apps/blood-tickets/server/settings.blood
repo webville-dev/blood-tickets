@@ -13,6 +13,7 @@ pub struct Settings {
     @config.Config(key: "SMTP_USER") priv smtp_user: Option<str>,
     @config.Config(key: "SMTP_PASSWORD") priv smtp_password: Option<std.Redacted<str>>,
     @config.Config(key: "MAIL_FROM") priv mail_from: Option<str>,
+    @config.Config(key: "METRICS_TOKEN") priv metrics_token: Option<std.Redacted<str>>,
 }
 
 @derive(Copy)
@@ -57,8 +58,12 @@ impl config.Value for Security {
 pub fn Settings.load() -> Settings needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
     config.Loader.new().with_dotenv_file(".env", true).with_env_keys([
         "HOST", "PORT", "DATABASE_PATH", "SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM",
+        "METRICS_TOKEN",
     ]).decode<Settings>()?
 }
+
+/// What `/metrics` asks for, if there is such a page.
+pub fn Settings.metrics(s: Settings) -> Option<str> { secret(s.metrics_token) }
 
 /// Who emails are from, and the server that sends them, if there is one.
 pub struct Outgoing { pub from: smtp.Address, pub server: Option<smtp.Server> }
@@ -66,7 +71,7 @@ pub struct Outgoing { pub from: smtp.Address, pub server: Option<smtp.Server> }
 /// Half of the settings for a mail server is a mistake: without this, emails would quietly go nowhere.
 pub fn Settings.outgoing(s: Settings) -> Outgoing fails { config.Error } {
     let user = given(s.smtp_user)
-    let password: Option<str> = if s.smtp_password is .Some(p) { given(.Some(p.expose().to_owned())) } else { .None }
+    let password = secret(s.smtp_password)
     let sender = given(s.mail_from)
     let .Some(host) = given(s.smtp_host) else {
         if user.is_some() || password.is_some() || sender.is_some() { fail wrong("SMTP_HOST", .Missing, "the other mail settings need it") }
@@ -90,6 +95,10 @@ pub fn Settings.outgoing(s: Settings) -> Outgoing fails { config.Error } {
 /// Leaves out what is blank, as `docker compose` passes on settings that aren't there.
 priv fn given(setting: Option<str>) -> Option<str> {
     if setting is .Some(s) && s != "" { .Some(s.clone()) } else { .None }
+}
+
+priv fn secret(setting: Option<std.Redacted<str>>) -> Option<str> {
+    if setting is .Some(s) { given(.Some(s.expose().to_owned())) } else { .None }
 }
 
 priv fn address(from: str) -> smtp.Address fails { config.Error } {

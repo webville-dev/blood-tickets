@@ -1,0 +1,59 @@
+/// What Prometheus sees.
+namespace blood_tickets.monitoring
+
+priv const TOKEN: str = "Authorization: Bearer let-me-see"
+
+/// The lines at `/metrics` that start with one of these.
+priv fn shown(starts: [str]) -> Vec<str> needs { http.App } {
+    let http.Body.Text(all) = http.call(.Get, "/metrics", TOKEN).body else { return [] }
+    [l.clone() for l in std.text.split(all, "\n") if starts.any({ s => l.starts_with(s) })]
+}
+
+test "requests are counted by route, never by path" {
+    provide { blood_tickets.Testing, Measured(.Some("let-me-see")), sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        for path in ["/api/orgs/1", "/api/orgs/2", "/api/orgs/9", "/api/nothing", "/admin.php"] { let _ = http.call(.Get, path, blood_tickets.as_user(1)) }
+        assert shown(["http_requests_total"]) == [
+            "http_requests_total{method=\"GET\",route=\"/api/orgs/{org}\",status=\"200\"} 2",
+            "http_requests_total{method=\"GET\",route=\"/api/orgs/{org}\",status=\"404\"} 1",
+            "http_requests_total{method=\"GET\",route=\"none\",status=\"404\"} 2",
+        ]
+        // The test's clock stands still, so each took no time.
+        assert shown(["http_request_duration_seconds_count", "http_request_duration_seconds_bucket{method=\"GET\",route=\"none\",le=\"0.001\"}"]) == [
+            "http_request_duration_seconds_count{method=\"GET\",route=\"/api/orgs/{org}\"} 3",
+            "http_request_duration_seconds_bucket{method=\"GET\",route=\"none\",le=\"0.001\"} 2",
+            "http_request_duration_seconds_count{method=\"GET\",route=\"none\"} 2",
+        ]
+    }
+}
+
+test "emails are counted by what came of them" {
+    provide { blood_tickets.Testing, smtp.InMemory, Measured(.Some("let-me-see")), sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let from = smtp.address("tickets@example.com")?
+        for email in ["sam@example.com", "lena@example.com"] {
+            assert http.call(.Post, "/api/auth/password/forgot", "", "{\"email\":\"${email}\"}").status == 204
+        }
+        assert shown(["emails_"]) == ["emails_failed_total 0", "emails_given_up_total 0", "emails_sent_total 0", "emails_waiting 2"]
+        assert blood_tickets.mail.send_next(from)
+        provide { blood_tickets.mail.Failing(.NoAnswer { problem: "It is down" }) } { assert blood_tickets.mail.send_next(from) }
+        assert shown(["emails_"]) == ["emails_failed_total 1", "emails_given_up_total 0", "emails_sent_total 1", "emails_waiting 1"]
+        std.sys.Clock.Test.advance(std.time.seconds(blood_tickets.clock.HOUR))
+        assert blood_tickets.mail.send_next(from)
+        assert shown(["emails_"]) == ["emails_failed_total 1", "emails_given_up_total 1", "emails_sent_total 1", "emails_waiting 0"]
+    }
+}
+
+test "the numbers need their token, and are still there when the database isn't" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        provide { Measured(.Some("let-me-see")) } {
+            assert http.call(.Get, "/metrics").status == 401
+            // Being logged in to the API isn't enough.
+            assert http.call(.Get, "/metrics", blood_tickets.as_user(1)).status == 401
+            let _ = blood_tickets.database.run(sql"drop table emails")?
+            assert shown(["emails_waiting"]) == ["emails_waiting NaN"]
+        }
+        provide { Measured(.None) } { assert http.call(.Get, "/metrics", TOKEN).status == 404 && http.call(.Get, "/metrics").status == 404 }
+    }
+}

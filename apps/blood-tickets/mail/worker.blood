@@ -8,7 +8,7 @@ priv const SECOND: u64 = 1_000_000_000
 /// Sends saved emails one by one, until `stop`. It needs a thread of its own, because a mail server
 /// can take a minute to answer.
 pub fn work(from: smtp.Address, stop: std.sync.WaitFlag) needs {
-    blood_tickets.database.Queries, std.sys.Clock, smtp.Mail,
+    blood_tickets.database.Queries, std.sys.Clock, smtp.Mail, blood_tickets.monitoring.Metrics,
 } {
     while !stop.wait_timeout(SECOND) {
         while !stop.is_set() && send_next(from) {}
@@ -16,7 +16,7 @@ pub fn work(from: smtp.Address, stop: std.sync.WaitFlag) needs {
 }
 
 /// Tries the email that is due first, and says whether there was one.
-pub fn send_next(from: smtp.Address) -> bool needs { blood_tickets.database.Queries, std.sys.Clock, smtp.Mail } {
+pub fn send_next(from: smtp.Address) -> bool needs { blood_tickets.database.Queries, std.sys.Clock, smtp.Mail, blood_tickets.monitoring.Metrics } {
     try {
         let now = blood_tickets.clock.now()
         let next = blood_tickets.database.first<Waiting>(sql"
@@ -24,6 +24,7 @@ pub fn send_next(from: smtp.Address) -> bool needs { blood_tickets.database.Quer
         ")? ?? return false
         if next.expires_at <= now {
             std.Log.error("Gave up on email ${next.id} after ${next.tries} tries: what is in it no longer works")
+            blood_tickets.monitoring.Metrics.email(.GivenUp)
             forget(next.id)?
             return true
         }
@@ -35,14 +36,22 @@ pub fn send_next(from: smtp.Address) -> bool needs { blood_tickets.database.Quer
         ")?
         match attempt(from, next) {
             .Sent { message_id } => {
-                if message_id != "" { std.Log.info("Sent email ${next.id}", [.Str("message_id", message_id)]) }
+                // Without a mail server it was only logged.
+                if message_id != "" {
+                    std.Log.info("Sent email ${next.id}", [.Str("message_id", message_id)])
+                    blood_tickets.monitoring.Metrics.email(.Sent)
+                }
                 forget(next.id)?
             },
             .Never { problem } => {
                 std.Log.error("Email ${next.id} wasn't sent, and won't be tried again: ${problem}")
+                blood_tickets.monitoring.Metrics.email(.GivenUp)
                 forget(next.id)?
             },
-            .NotYet { problem } => std.Log.warn("Email ${next.id} wasn't sent, and will be tried again in ${wait} seconds: ${problem}"),
+            .NotYet { problem } => {
+                std.Log.warn("Email ${next.id} wasn't sent, and will be tried again in ${wait} seconds: ${problem}")
+                blood_tickets.monitoring.Metrics.email(.Failed)
+            },
         }
         true
     } catch {

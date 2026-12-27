@@ -31,7 +31,7 @@ Each feature has its own folder in `apps/blood-tickets`:
 | `emails.blood` | What its emails say, for features that send any |
 | `scope.blood` | Which org, project or ticket the URL names, for features mounted under it |
 
-These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, `limits` counts tries, and `mail` writes, saves and sends emails.
+These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, `limits` counts tries, `mail` writes, saves and sends emails, and `monitoring` counts what the server does.
 
 Each folder is also a namespace: files in `teams` start with `namespace blood_tickets.teams`, and other features write `blood_tickets.teams.find(org, team)`. Every feature uses the same names, `Api` for its routes, `Live` for its handlers, and `Current` for what the URL names. `rules.blood` holds the validation rules more than one feature uses, and `paging` splits lists into pages. Mark anything other features shouldn't call `priv`.
 
@@ -48,6 +48,27 @@ Settings come from the environment, then `.env`, then the defaults. `.env.exampl
 **Crashes** stop the whole server, since Blood can't recover from one: an overflow or a division by zero in any route ends every request. Whatever runs it must start it again when it exits. The last request in the log without an end is the one that did it.
 
 `GET /api/health` answers `ok` while the server is up. `GET /api/ready` does too, but only when the database works. Neither is in the API's document.
+
+**`GET /metrics`** has numbers for [Prometheus](https://prometheus.io) to collect. Set `METRICS_TOKEN` to turn it on. It shows how much the API is used, so it answers 401 to anyone without that token:
+
+```yaml
+scrape_configs:
+  - job_name: tickets
+    authorization: { credentials: <METRICS_TOKEN> }
+    static_configs: [{ targets: ["localhost:8080"] }]
+```
+
+| Metric | What it says |
+|---|---|
+| `http_requests_total` | Requests answered, by `method`, `route` and `status` |
+| `http_request_duration_seconds` | How long they took, by `method` and `route`. Time spent waiting for another request to finish isn't in it |
+| `emails_sent_total` | Emails the mail server took |
+| `emails_failed_total` | Tries that failed, of emails that will be tried again |
+| `emails_given_up_total` | Emails that won't be tried again |
+| `emails_waiting` | Emails still to be sent. It is `NaN` when the database can't say |
+| `process_start_time_seconds` | When the server started, which shows restarts after a crash |
+
+A `route` is a pattern such as `/api/orgs/{org}`, and `none` when nothing matched. The counts start again with the server, which Prometheus expects. Requests that `http` refuses before a route sees them aren't counted.
 
 ## The database
 

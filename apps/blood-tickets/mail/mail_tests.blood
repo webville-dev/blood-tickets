@@ -2,7 +2,7 @@
 namespace blood_tickets.mail
 
 /// A mail server that always fails in the same way.
-priv layer Failing(why: smtp.Error): smtp.Mail {
+pub layer Failing(why: smtp.Error): smtp.Mail {
     fn send(_email: smtp.Email) -> smtp.Receipt fails { smtp.Error } { fail why.clone() }
 }
 
@@ -12,7 +12,7 @@ priv fn resend(headers: str = "") -> u16 needs { http.App } {
 }
 
 /// Tries everything that is due, and says how many emails are left.
-priv fn send_all() -> u64 needs { blood_tickets.database.Queries, std.sys.Clock, smtp.Mail } fails { smtp.BadAddress, blood_tickets.database.Failed } {
+priv fn send_all() -> u64 needs { blood_tickets.database.Queries, std.sys.Clock, smtp.Mail, blood_tickets.monitoring.Metrics } fails { smtp.BadAddress, blood_tickets.database.Failed } {
     let from = smtp.address("tickets@example.com")?
     while send_next(from) {}
     blood_tickets.database.value<u64>(sql"select count(*) from emails")?

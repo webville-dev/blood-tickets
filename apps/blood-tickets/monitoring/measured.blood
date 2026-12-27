@@ -1,0 +1,30 @@
+namespace blood_tickets.monitoring
+
+priv const PATH: str = "/metrics"
+
+/// Counts and times every request, and shows the numbers at `/metrics` to whoever has `token`.
+/// Without a token that path doesn't exist: the numbers say how much the API is used, and `http`
+/// can't tell who is asking.
+pub layer Measured(token: Option<str>): http.App needs { http.App, Metrics, blood_tickets.database.Queries, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if token is .Some(t) && req.method() == .Get && (std.text.from_utf8(req.path().to_vec()) ?? "") == PATH { return show(req, t) }
+        let start = std.sys.Clock.now()
+        let response = http.App.handle(mut req)
+        let seconds = (std.sys.Clock.now() - start).to_f64() / 1e9
+        Metrics.request(req.method(), "${req.route_pattern() ?? "none"}", response.status, seconds)
+        response
+    }
+}
+
+priv fn show(req: http.Request, token: str) -> http.Response needs { Metrics, blood_tickets.database.Queries } {
+    if !std.crypto.ct_eq(req.bearer() ?? "", token) {
+        return http.Response.status_problem(401).with_header("WWW-Authenticate", "Bearer")
+    }
+    // The rest still matters when the database doesn't work, and then most of all.
+    let waiting: Option<i64> = try { .Some(blood_tickets.database.value<i64>(sql"select count(*) from emails")?) } catch {
+        blood_tickets.database.Failed.Busy | blood_tickets.database.Failed.Broken | blood_tickets.database.Failed.NoSuchId => .None,
+    }
+    http.Response { status: 200, content_type: metrics.CONTENT_TYPE_PROMETHEUS.clone(), headers: "", body: .Text(Metrics.text(waiting)) }
+}

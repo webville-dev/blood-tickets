@@ -1,0 +1,87 @@
+/// Numbers about how the server is doing, for Prometheus to collect.
+namespace blood_tickets.monitoring
+
+/// What came of one try to send an email.
+@derive(Copy)
+pub enum Email {
+    Sent,
+    /// It will be tried again.
+    Failed,
+    /// It won't.
+    GivenUp,
+}
+
+pub service Metrics {
+    /// `route` is its pattern, such as `/api/orgs/{org}`. A path would add a line for every ID.
+    fn request(method: http.Method, route: str, status: u16, seconds: f64)
+    fn email(outcome: Email)
+    /// Everything so far, as Prometheus reads it. `waiting` is how many emails still have to be sent,
+    /// if that is known.
+    fn text(waiting: Option<i64>) -> str
+}
+
+/// In seconds. Most requests take under a millisecond, and checking a password 10 to 20.
+priv const TIMES: [f64; 13] = [0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5]
+
+priv struct Counts {
+    all: metrics.Registry,
+    requests: metrics.CounterVec,
+    times: metrics.HistogramVec,
+    sent: metrics.Counter,
+    failed: metrics.Counter,
+    given_up: metrics.Counter,
+    waiting: metrics.FloatGauge,
+}
+
+/// Counts in memory, from when the server started. Prometheus expects that, and keeps the history.
+pub layer InMemory: Metrics needs { std.sys.Clock } fails { metrics.Error } {
+    let counts: Counts = start()?;
+    defer close(move counts);
+
+    fn request(method: http.Method, route: str, status: u16, seconds: f64) {
+        // They only fail when given the wrong number of labels.
+        counts.requests.inc([method.name(), route.clone(), "${status}"]) ?? ()
+        counts.times.observe([method.name(), route.clone()], seconds) ?? ()
+    }
+
+    fn email(outcome: Email) {
+        match outcome { .Sent => counts.sent.inc(), .Failed => counts.failed.inc(), .GivenUp => counts.given_up.inc() }
+    }
+
+    fn text(waiting: Option<i64>) -> str {
+        // NaN is how Prometheus says that a number isn't known.
+        counts.waiting.set(if waiting is .Some(n) { n.to_f64() } else { f64.NAN })
+        counts.all.export_prometheus()
+    }
+}
+
+priv fn start() -> Counts needs { std.sys.Clock } fails { metrics.Error } {
+    let all = metrics.Registry.new()
+    errdefer all.close()
+    let started = all.float_gauge("process_start_time_seconds", "When the server started, in seconds since 1970")?
+    started.set(std.time.wall_ns().to_f64() / 1e9)
+    started.close()
+    let requests = all.counter_vec("http_requests_total", "Requests answered", ["method", "route", "status"])?
+    errdefer requests.close()
+    let times = all.histogram_vec("http_request_duration_seconds", "How long answering took", ["method", "route"], TIMES)?
+    errdefer times.close()
+    let sent = all.counter("emails_sent_total", "Emails the mail server took")?
+    errdefer sent.close()
+    let failed = all.counter("emails_failed_total", "Tries that failed, of emails that will be tried again")?
+    errdefer failed.close()
+    let given_up = all.counter("emails_given_up_total", "Emails that won't be tried again")?
+    errdefer given_up.close()
+    let waiting = all.float_gauge("emails_waiting", "Emails that still have to be sent")?
+    Counts { all, requests, times, sent, failed, given_up, waiting }
+}
+
+priv fn close(move c: Counts) {
+    let Counts { all, requests, times, sent, failed, given_up, waiting } = move c
+    all.close()
+    requests.close()
+    times.close()
+    sent.close()
+    failed.close()
+    given_up.close()
+    waiting.close()
+}

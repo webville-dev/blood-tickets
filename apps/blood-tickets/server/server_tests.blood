@@ -51,14 +51,14 @@ test "a path that doesn't exist is logged, and a health check isn't" {
     }
 }
 
-/// `HOST:PORT` and the mail server, or which settings are wrong.
+/// `HOST:PORT`, the mail server and whether there are metrics, or which settings are wrong.
 priv fn load(env: [(str, str)], dotenv: str) -> str needs { std.sys.Fs } {
     std.sys.Fs.write(".env", std.bytes.of_str(dotenv)) ?? ()
     provide { std.sys.Env.Fixed(std.sys.EnvMap.from(env) ?? std.sys.EnvMap.empty()) } {
         try {
             let s = Settings.load()?
             let mail = if s.outgoing()?.server is .Some(server) { " ${server.host}:${server.usual_port()}" } else { "" }
-            "${s.host.ip.text()}:${s.port}${mail}"
+            "${s.host.ip.text()}:${s.port}${mail}${if s.metrics().is_some() { " metrics" } else { "" }}"
         } catch { config.Error { issues } => std.text.join([i.key.clone() for i in issues], " ") }
     }
 }
@@ -66,6 +66,7 @@ priv fn load(env: [(str, str)], dotenv: str) -> str needs { std.sys.Fs } {
 test "settings come from the environment, then `.env`, then the defaults, and every mistake is found" {
     provide { std.sys.MemFs } {
         assert load([], "") == "127.0.0.1:8080"
+        assert load([("METRICS_TOKEN", "let-me-see")], "") == "127.0.0.1:8080 metrics"
         assert load([("PORT", "9000")], "PORT=7000\nHOST=0.0.0.0\n") == "0.0.0.0:9000"
         assert load([("PORT", "99999"), ("HOST", "everywhere")], "") == "HOST PORT"
     }
@@ -85,6 +86,6 @@ test "a mail server takes an address to send from, and a password with its user 
         // Every email would be given up on.
         assert load([("SMTP_HOST", "smtp example.com")], both) == "SMTP_HOST"
         // Blank is the same as not there.
-        assert load([("SMTP_HOST", ""), ("MAIL_FROM", ""), ("SMTP_USER", ""), ("SMTP_PASSWORD", "")], "") == "127.0.0.1:8080"
+        assert load([("SMTP_HOST", ""), ("MAIL_FROM", ""), ("SMTP_USER", ""), ("SMTP_PASSWORD", ""), ("METRICS_TOKEN", "")], "") == "127.0.0.1:8080"
     }
 }

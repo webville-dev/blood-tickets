@@ -2,7 +2,7 @@
 namespace blood_tickets
 
 /// The whole API. Provide it with a database: `sql.sqlite.MemoryWith(blood_tickets.in_memory())`.
-pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, blood_tickets.limits.InMemory, blood_tickets.server.Guarded }
+pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, blood_tickets.limits.InMemory, blood_tickets.monitoring.InMemory, blood_tickets.server.Guarded }
 
 /// An empty database in memory, with the tables.
 pub fn in_memory() -> sql.sqlite.MemoryOptions { sql.sqlite.MemoryOptions { migrations: blood_tickets.database.migrations() } }
