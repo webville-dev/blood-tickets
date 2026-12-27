@@ -222,7 +222,12 @@ priv service Pages {
     fn c() -> Page<Vec<Size>>
     @http.get(path: "/d")
     fn d() -> Page<Vec<Option<bool>>>
+    @http.get(path: "/e")
+    fn e() -> Boxed<Size>
 }
+
+@derive(std.Json, openapi.Schema)
+priv struct Boxed<T> { item: T, count: u64 }
 
 test "a field that JSON writes another way than its type is a mistake, not a wrong description" {
     assert openapi.check(Raw.contract(), Raw.description()) == "`openapi.shop.Parcel.label` is described as `String`, but JSON has null there; openapi can't describe `flatten` or `raw` yet"
@@ -231,7 +236,7 @@ test "a field that JSON writes another way than its type is a mistake, not a wro
 
 test "each use of a generic type is a type of its own" {
     assert openapi.check(Pages.contract(), Pages.description()) == ""
-    assert [c.name.clone() for c in Pages.description().components] == ["ShopSize", "ShopSizePage", "OptionalShopSizePage", "ShopSizeListPage", "OptionalBooleanListPage"]
+    assert [c.name.clone() for c in Pages.description().components] == ["ShopSize", "ShopSizePage", "OptionalShopSizePage", "ShopSizeListPage", "OptionalBooleanListPage", "ShopSizeBoxed"]
 }
 
 test "an enum that carries data without a tag is a mistake" {

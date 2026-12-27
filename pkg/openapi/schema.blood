@@ -13,7 +13,7 @@ pub struct SchemaOptions {
 /// `TicketPage`.
 @deriver(openapi.derive_schema, attrs: openapi.SchemaOptions, uses: [
     std.json.encode,
-    openapi.internal.begin, openapi.internal.reference, openapi.internal.property,
+    openapi.internal.begin, openapi.internal.reference, openapi.internal.property, openapi.internal.mark_generic,
     openapi.internal.value, openapi.internal.finish_object, openapi.internal.finish_enum,
     openapi.internal.variant, openapi.internal.finish_variants, openapi.internal.generic_name, openapi.internal.joined,
 ])
@@ -73,6 +73,7 @@ pub fn derive_schema(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let begin = std.meta.declared_use(s, "openapi.internal.begin")?
     let reference = std.meta.declared_use(s, "openapi.internal.reference")?
     let property = std.meta.declared_use(s, "openapi.internal.property")?
+    let mark_generic = std.meta.declared_use(s, "openapi.internal.mark_generic")?
     let value = std.meta.declared_use(s, "openapi.internal.value")?
     let finish_object = std.meta.declared_use(s, "openapi.internal.finish_object")?
     let finish_enum = std.meta.declared_use(s, "openapi.internal.finish_enum")?
@@ -139,6 +140,7 @@ pub fn derive_schema(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
                     $steps
                     { let t: $(text) = $(s.trait_def).schema::<$(ty)>(mut $first); $property(mut $first, $field, t, $doc, $required, $extra) }
                 }
+                if generics_in(s, ty) > 0 { steps = quote { $steps; $mark_generic(mut $first) } }
             }
             let count = fields.len()
             sample = std.meta.push_expr(mut b, std.meta.ExprNode.StructInit { ty: s.target, type_args: [], fields: inits })

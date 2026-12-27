@@ -40,6 +40,9 @@ pub struct Property {
     pub keywords: str = "",
     /// For a query value: whether leaving it out stands for something the document should say.
     pub has_default: bool = false,
+    /// Whether its type is up to whoever uses the generic type it is in. The sample then holds
+    /// something else.
+    pub is_generic: bool = false,
 }
 
 pub struct Component {

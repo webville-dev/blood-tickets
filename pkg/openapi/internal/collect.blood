@@ -26,6 +26,12 @@ pub fn property(mut b: openapi.Builder, name: str, schema: str, doc: str, requir
     })
 }
 
+/// Says that the property just added is of a type parameter.
+pub fn mark_generic(mut b: openapi.Builder) {
+    let last = b.pending.len() - 1
+    b.pending[last].is_generic = true
+}
+
 pub fn value(mut b: openapi.Builder, json: str) {
     b.pending.push(Property { name: "", schema: json.clone(), doc: "", required: false })
 }
@@ -88,6 +94,7 @@ priv fn members(sample: str) -> Option<Vec<Member>> {
 /// Takes a property's JSON name from the sample, if what is there can be what it is described as.
 priv fn name_in_json(mut b: openapi.Builder, path: str, mut p: Property, written: Member) {
     p.wire = written.name.clone()
+    if p.is_generic { return }
     let .Some(expected) = kind_of(b, p.schema) else { return }
     if written.kind == expected { return }
     // A sample inside a sample has nothing in its optional fields. Anywhere else, `null` is what
