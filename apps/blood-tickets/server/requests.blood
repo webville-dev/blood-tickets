@@ -24,12 +24,12 @@ pub layer Logged: http.App needs { http.App, std.Log } {
 
 /// The API behind [[admit]], with each request that changes something in one transaction: when the
 /// answer is an error, nothing it did is kept. A [[retry]] gets the answer it got before.
-pub layer Guarded: http.App needs { sql.Db, std.Log, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail, blood_tickets.limits.Limits } fails { openapi.Mistake } {
+pub layer Guarded: http.App needs { sql.Db, std.Log, std.sys.Clock, std.sys.Random, blood_tickets.limits.Limits } fails { openapi.Mistake } {
     let rules: Vec<openapi.Access> = access()?;
     let document: str = blood_tickets.document()?;
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        provide { blood_tickets.users.SignedIn(0, ""), blood_tickets.Live(document), blood_tickets.Api.Http.App } { http.App.routes(mut b)? }
+        provide { blood_tickets.mail.Saved, blood_tickets.users.SignedIn(0, ""), blood_tickets.Live(document), blood_tickets.Api.Http.App } { http.App.routes(mut b)? }
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -38,13 +38,14 @@ pub layer Guarded: http.App needs { sql.Db, std.Log, std.sys.Clock, std.sys.Rand
             e => return http.Response.status_problem(http.status_of(e)),
         }
         if req.method() == .Get || req.method() == .Head {
-            return provide { blood_tickets.users.SignedIn(who.user, who.token_hash), blood_tickets.Live(document), blood_tickets.Api.Http.App } { http.App.handle(mut req) }
+            return provide { blood_tickets.mail.Saved, blood_tickets.users.SignedIn(who.user, who.token_hash), blood_tickets.Live(document), blood_tickets.Api.Http.App } { http.App.handle(mut req) }
         }
         let again = try { retry(req, who.user)? } catch { http.Answered { answer } => return answer }
         try {
             sql.tx_write({ mut tx =>
                 provide {
-                    sql.InTx(tx.id()), blood_tickets.users.SignedIn(who.user, who.token_hash), blood_tickets.Live(document), blood_tickets.Api.Http.App,
+                    sql.InTx(tx.id()), blood_tickets.mail.Saved, blood_tickets.users.SignedIn(who.user, who.token_hash), blood_tickets.Live(document),
+                    blood_tickets.Api.Http.App,
                 } {
                     let before: Option<http.Response> = if again is .Some(r) { r.answer()? } else { .None }
                     before ?? {

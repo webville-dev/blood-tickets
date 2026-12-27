@@ -1,16 +1,29 @@
-/// Emails to people.
+/// Emails to people. A request saves the ones it causes, and [[work]] sends them afterwards.
 namespace blood_tickets.mail
 
 pub service Mail {
-    fn send(to: str, message: Message)
+    fn send(to: str, message: Message) fails { blood_tickets.database.Failed }
 }
 
-/// Logs emails in place of sending them, until there is a service that does. They hold tokens that
-/// let people in, so one is only shown in full to someone at a terminal.
-pub layer InLog(terminal: bool): Mail needs { std.Log } {
-    fn send(to: str, message: Message) {
+/// Saves emails to send later. Provide it inside the request's transaction: an email is then only
+/// sent when what it is about was saved too.
+pub layer Saved: Mail needs { blood_tickets.database.Queries, std.sys.Clock } {
+    fn send(to: str, message: Message) fails { blood_tickets.database.Failed } {
         let email = write(message)
+        let _ = blood_tickets.database.run(sql"
+            insert into emails (recipient, subject, text, html, try_at, expires_at)
+            values (${to}, ${email.subject}, ${email.text}, ${email.html}, ${blood_tickets.clock.now()}, ${blood_tickets.clock.after(message.lasts)})
+        ")?
+    }
+}
+
+/// Logs emails in place of sending them, for when there is no mail server. They hold tokens that
+/// let people in, so one is only shown in full to someone at a terminal.
+pub layer InLog(terminal: bool): smtp.Mail needs { std.Log } {
+    fn send(email: smtp.Email) -> smtp.Receipt fails { smtp.Error } {
+        let to = std.text.join([a.email() for a in email.to], ", ")
         // The log shows a line break as `\n`.
-        if terminal { std.Log.info("Email to ${to}: ${email.subject}. ${std.text.trim(email.text).replace("\n\n", " ")}") } else { std.Log.warn("An email wasn't sent: ${email.subject}") }
+        if terminal { std.Log.info("Email to ${to}: ${email.subject}. ${std.text.trim(email.text).replace("\n\n", " ")}") } else { std.Log.warn("There is no mail server, so this wasn't sent: ${email.subject}") }
+        smtp.Receipt { id: "", reply: smtp.Reply { code: 250, detail: .None, text: "Logged" }, refused: [] }
     }
 }

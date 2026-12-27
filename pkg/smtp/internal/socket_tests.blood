@@ -156,3 +156,26 @@ test "A server that isn't there or says nothing is given up on in time" {
         assert bad == .Invalid { problem: "The host isn't a valid name" }
     }
 }
+
+test "Cancelling the task that sends ends its wait for the server" {
+    provide { Local } {
+        std.sys.DnsTable.set("mail.test", ["127.0.0.1"])
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let email = big()?
+        let start = std.time.Timer.start()
+        let result = scope {
+            let cancel = std.tasks.scope_token()
+            let sending = fork { smtp.send(at(port), email)? }
+            // It has connected, and now waits for a greeting that never comes.
+            let connected = try std.sys.Net.accept_nonblocking(listener)
+            cancel.cancel()
+            let outcome = sending.join()
+            match move connected { .Ok(fd) => std.sys.Net.close_quiet(move fd), .Err(_) => () }
+            outcome
+        }
+        assert start.elapsed_ms() < 2000
+        assert result == .Err(.NoAnswer { problem: "Sending was cancelled" })
+    }
+}

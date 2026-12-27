@@ -11,5 +11,6 @@ priv fn email(to: Row, token: str) -> blood_tickets.mail.Message {
             .Code(token.clone()),
             .Small("It works once, within 7 days. If you don't know ${to.inviter_name}, ignore this email."),
         ],
+        lasts: LASTS,
     }
 }

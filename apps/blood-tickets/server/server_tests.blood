@@ -51,13 +51,14 @@ test "a path that doesn't exist is logged, and a health check isn't" {
     }
 }
 
-/// `HOST:PORT`, or what is wrong with them.
+/// `HOST:PORT` and the mail server, or which settings are wrong.
 priv fn load(env: [(str, str)], dotenv: str) -> str needs { std.sys.Fs } {
     std.sys.Fs.write(".env", std.bytes.of_str(dotenv)) ?? ()
     provide { std.sys.Env.Fixed(std.sys.EnvMap.from(env) ?? std.sys.EnvMap.empty()) } {
         try {
             let s = Settings.load()?
-            "${s.host.ip.text()}:${s.port}"
+            let mail = if s.outgoing()?.server is .Some(server) { " ${server.host}:${server.usual_port()}" } else { "" }
+            "${s.host.ip.text()}:${s.port}${mail}"
         } catch { config.Error { issues } => std.text.join([i.key.clone() for i in issues], " ") }
     }
 }
@@ -67,5 +68,23 @@ test "settings come from the environment, then `.env`, then the defaults, and ev
         assert load([], "") == "127.0.0.1:8080"
         assert load([("PORT", "9000")], "PORT=7000\nHOST=0.0.0.0\n") == "0.0.0.0:9000"
         assert load([("PORT", "99999"), ("HOST", "everywhere")], "") == "HOST PORT"
+    }
+}
+
+test "a mail server takes an address to send from, and a password with its user name" {
+    let host = "SMTP_HOST=smtp.example.com\n"
+    let both = "${host}MAIL_FROM=tickets@example.com\n"
+    provide { std.sys.MemFs } {
+        assert load([], both) == "127.0.0.1:8080 smtp.example.com:587"
+        assert load([], "${both}SMTP_SECURITY=tls\nSMTP_USER=a\nSMTP_PASSWORD=b\n") == "127.0.0.1:8080 smtp.example.com:465"
+        assert load([], host) == "MAIL_FROM" && load([], "MAIL_FROM=tickets@example.com\n") == "SMTP_HOST"
+        assert load([("MAIL_FROM", "Tickets <tickets@example.com>")], host) == "MAIL_FROM"
+        assert load([], "${both}SMTP_USER=a\n") == "SMTP_PASSWORD"
+        assert load([], "${both}SMTP_PASSWORD=b\n") == "SMTP_USER"
+        assert load([], "${both}SMTP_SECURITY=ssl\n") == "SMTP_SECURITY"
+        // Every email would be given up on.
+        assert load([("SMTP_HOST", "smtp example.com")], both) == "SMTP_HOST"
+        // Blank is the same as not there.
+        assert load([("SMTP_HOST", ""), ("MAIL_FROM", ""), ("SMTP_USER", ""), ("SMTP_PASSWORD", "")], "") == "127.0.0.1:8080"
     }
 }

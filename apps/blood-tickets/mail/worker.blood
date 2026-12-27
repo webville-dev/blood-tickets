@@ -1,0 +1,83 @@
+namespace blood_tickets.mail
+
+@derive(sql.Row)
+priv struct Waiting { id: u64, recipient: str, subject: str, text: str, html: str, tries: i64, expires_at: str }
+
+priv const SECOND: u64 = 1_000_000_000
+
+/// Sends saved emails one by one, until `stop`. It needs a thread of its own, because a mail server
+/// can take a minute to answer.
+pub fn work(from: smtp.Address, stop: std.sync.WaitFlag) needs {
+    blood_tickets.database.Queries, std.sys.Clock, smtp.Mail,
+} {
+    while !stop.wait_timeout(SECOND) {
+        while !stop.is_set() && send_next(from) {}
+    }
+}
+
+/// Tries the email that is due first, and says whether there was one.
+pub fn send_next(from: smtp.Address) -> bool needs { blood_tickets.database.Queries, std.sys.Clock, smtp.Mail } {
+    try {
+        let now = blood_tickets.clock.now()
+        let next = blood_tickets.database.first<Waiting>(sql"
+            select id, recipient, subject, text, html, tries, expires_at from emails where try_at <= ${now} order by try_at limit 1
+        ")? ?? return false
+        if next.expires_at <= now {
+            std.Log.error("Gave up on email ${next.id} after ${next.tries} tries: what is in it no longer works")
+            forget(next.id)?
+            return true
+        }
+        // This comes first, so that an email that crashes the server, or that can't be deleted once
+        // it is sent, isn't sent over and over.
+        let wait = wait_after(next.tries)
+        let _ = blood_tickets.database.run(sql"
+            update emails set tries = tries + 1, try_at = ${blood_tickets.clock.after(wait)} where id = ${next.id}
+        ")?
+        match attempt(from, next) {
+            .Sent { message_id } => {
+                if message_id != "" { std.Log.info("Sent email ${next.id}", [.Str("message_id", message_id)]) }
+                forget(next.id)?
+            },
+            .Never { problem } => {
+                std.Log.error("Email ${next.id} wasn't sent, and won't be tried again: ${problem}")
+                forget(next.id)?
+            },
+            .NotYet { problem } => std.Log.warn("Email ${next.id} wasn't sent, and will be tried again in ${wait} seconds: ${problem}"),
+        }
+        true
+    } catch {
+        // The reason is in the log already.
+        blood_tickets.database.Failed.Busy | blood_tickets.database.Failed.Broken | blood_tickets.database.Failed.NoSuchId => false,
+    }
+}
+
+priv enum Attempt { Sent { message_id: str }, Never { problem: str }, NotYet { problem: str } }
+
+priv fn attempt(from: smtp.Address, w: Waiting) -> Attempt needs { smtp.Mail } {
+    try {
+        let to = smtp.address(w.recipient)?
+        let email = smtp.Email { from: from.clone(), to: [to], subject: w.subject.clone(), text: w.text.clone(), html: .Some(w.html.clone()) }
+        .Sent { message_id: smtp.Mail.send(email)?.id }
+    } catch {
+        smtp.BadAddress { problem } => .Never { problem },
+        e => if is_final(e) { .Never { problem: "${e}" } } else { .NotYet { problem: "${e}" } },
+    }
+}
+
+priv fn forget(id: u64) needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    let _ = blood_tickets.database.run(sql"delete from emails where id = ${id}")?
+}
+
+/// Half a minute, then twice as long each time, up to an hour.
+priv fn wait_after(tries: i64) -> i64 { std.num.min(30 << std.num.min(tries, 7), blood_tickets.clock.HOUR) }
+
+/// Whether trying again is pointless, or could make the email arrive twice. A server that can't be
+/// reached, or that refuses the login, says nothing about the email: it waits for that to be fixed.
+priv fn is_final(e: smtp.Error) -> bool {
+    match e {
+        .Invalid { .. } | .Uncertain { .. } => true,
+        .NobodyAccepted { .. } => !e.can_retry(),
+        .Refused { step, .. } => step == .Body && !e.can_retry(),
+        .NoAnswer { .. } | .NotSecure { .. } => false,
+    }
+}

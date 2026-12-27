@@ -42,4 +42,8 @@ pub enum Security {
 /// It has no `Show`, so it can't end up in a log.
 pub struct Login { pub user: str, pub password: str }
 
+/// Whether these settings could work at all, to find a mistake before there is an email to send. It
+/// doesn't connect to anything.
+pub fn Server.check(s: Server) fails { Error } { smtp.internal.check_server(s)? }
+
 pub fn Server.usual_port(s: Server) -> u16 { s.port ?? (match s.security { .StartTls => 587, .Tls => 465, .Unencrypted => 25 }) }

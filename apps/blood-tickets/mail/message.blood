@@ -1,7 +1,12 @@
 namespace blood_tickets.mail
 
 /// What an email says. [[write]] makes both the plain text and the HTML from it, so they can't differ.
-pub struct Message { pub subject: str, pub parts: Vec<Part> }
+pub struct Message {
+    pub subject: str,
+    pub parts: Vec<Part>,
+    /// How many seconds what is in it works for. After that there is no point in sending it.
+    pub lasts: i64,
+}
 
 pub enum Part {
     Text(str),

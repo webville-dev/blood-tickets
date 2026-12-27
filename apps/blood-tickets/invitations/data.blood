@@ -72,5 +72,5 @@ priv fn send(id: u64) needs {
         where id = ${id}
     ")?
     let sent = blood_tickets.database.one<Row>(select(sql"i.id = ${id}"))?
-    blood_tickets.mail.Mail.send(sent.email, email(sent, token))
+    blood_tickets.mail.Mail.send(sent.email, email(sent, token))?
 }

@@ -1,0 +1,77 @@
+/// Emails from the request that causes them to the mail server.
+namespace blood_tickets.mail
+
+/// A mail server that always fails in the same way.
+priv layer Failing(why: smtp.Error): smtp.Mail {
+    fn send(_email: smtp.Email) -> smtp.Receipt fails { smtp.Error } { fail why.clone() }
+}
+
+/// Asks for an email to Lena, and says how it was answered.
+priv fn resend(headers: str = "") -> u16 needs { http.App } {
+    http.call(.Post, "/api/auth/email/resend", "${blood_tickets.as_user(3)}${headers}").status
+}
+
+/// Tries everything that is due, and says how many emails are left.
+priv fn send_all() -> u64 needs { blood_tickets.database.Queries, std.sys.Clock, smtp.Mail } fails { smtp.BadAddress, blood_tickets.database.Failed } {
+    let from = smtp.address("tickets@example.com")?
+    while send_next(from) {}
+    blood_tickets.database.value<u64>(sql"select count(*) from emails")?
+}
+
+priv fn prepare() needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
+    blood_tickets.prepare()?
+    let _ = blood_tickets.database.run(sql"update users set email_verified = 0 where id = 3")?
+}
+
+test "an email is sent once, even when its request is repeated, and isn't kept" {
+    provide { blood_tickets.Testing, smtp.InMemory, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        prepare()?
+        assert resend("\r\nIdempotency-Key: a") == 204 && resend("\r\nIdempotency-Key: a") == 204
+        assert send_all()? == 0
+        let sent = smtp.Outbox.sent()
+        assert sent.len() == 1 && sent[0].from == "tickets@example.com" && sent[0].to == ["lena@example.com"]
+        assert std.text.contains(sent[0].message, "Subject: Verify your email address")
+        assert std.text.contains(sent[0].message, "text/plain") && std.text.contains(sent[0].message, "text/html")
+    }
+}
+
+test "an email isn't sent when its request is undone" {
+    provide { blood_tickets.Testing, smtp.InMemory, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        prepare()?
+        // The answer can't be kept, which comes after the email.
+        let _ = blood_tickets.database.run(sql"drop table idempotency_keys")?
+        let _ = blood_tickets.database.run(sql"create table idempotency_keys (user_id, key, request, status, content_type, headers, body, expires_at check (expires_at is null))")?
+        assert resend("\r\nIdempotency-Key: a") == 500
+        assert send_all()? == 0 && smtp.Outbox.sent().len() == 0
+    }
+}
+
+test "an email waits longer after each try, until the server takes it" {
+    provide { blood_tickets.Testing, smtp.InMemory, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        prepare()?
+        assert resend() == 204
+        // Neither of these is about the email.
+        provide { Failing(.NoAnswer { problem: "It is down" }) } { assert send_all()? == 1 }
+        std.sys.Clock.Test.advance(std.time.seconds(30))
+        let refused = smtp.Reply { code: 535, detail: .None, text: "Wrong password" }
+        provide { Failing(.Refused { step: .Login, reply: refused }) } { assert send_all()? == 1 }
+        std.sys.Clock.Test.advance(std.time.seconds(59))
+        assert send_all()? == 1 && smtp.Outbox.sent().len() == 0
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert send_all()? == 0 && smtp.Outbox.sent().len() == 1
+    }
+}
+
+test "an email isn't tried again when it can't work, may have arrived, or is too old" {
+    let nobody = smtp.Reply { code: 550, detail: .None, text: "No such mailbox" }
+    provide { blood_tickets.Testing, smtp.InMemory, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        prepare()?
+        assert resend() == 204
+        provide { Failing(.NobodyAccepted { refused: [smtp.Refusal { email: "lena@example.com", reply: nobody }] }) } { assert send_all()? == 0 }
+        assert resend() == 204
+        provide { Failing(.Uncertain { problem: "It hung up" }) } { assert send_all()? == 0 }
+        assert resend() == 204
+        std.sys.Clock.Test.advance(std.time.seconds(7 * blood_tickets.clock.DAY))
+        assert send_all()? == 0 && smtp.Outbox.sent().len() == 0
+    }
+}

@@ -16,9 +16,14 @@ pub service Wire {
 /// The connection is of no more use.
 pub struct Lost { pub problem: str }
 
+priv const BAD_HOST: smtp.Error = smtp.Error.Invalid { problem: "The host isn't a valid name" }
+
 /// Whether the settings could work at all. Nobody has been connected to yet.
 pub fn check_server(s: smtp.Server) fails { smtp.Error } {
     if s.timeout.ns <= 0 { fail .Invalid { problem: "The timeout must be more than zero" } }
+    try { std.sys.dns_validate_host(s.host)? } catch { _ => fail BAD_HOST }
+    // TLS is stricter, because the name has to be in the certificate.
+    if s.security != .Unencrypted { let _ = tls.ServerName.parse(s.host) ?? fail BAD_HOST }
     if s.login is .Some(l) {
         // A NUL would end the user name early.
         if has_control(l.user) || has_control(l.password) {

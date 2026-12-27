@@ -34,24 +34,22 @@ test "after ten wrong passwords an account waits, even with the right one" {
 }
 
 test "a forgotten password sends three emails, then waits without saying so" {
-    let lines = log.Ring.Buffer.new(100)
-    defer lines.close()
-    provide { blood_tickets.Testing, log.Ring(lines), sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
         blood_tickets.prepare()?
         let forgot = "{\"email\":\"sam@example.com\"}"
         for _ in 0..5 { assert post("password/forgot", forgot).status == 204 }
-        let tokens = blood_tickets.emailed(lines)
+        let tokens = blood_tickets.emailed()?
         assert tokens.len() == 3
         std.sys.Clock.Test.advance(std.time.seconds(20 * 60))
         assert post("password/forgot", forgot).status == 204 && post("password/forgot", forgot).status == 204
-        let later = blood_tickets.emailed(lines)
+        let later = blood_tickets.emailed()?
         assert later.len() == 1
         // Wrong passwords before choosing a new one don't stop you from using it.
         for _ in 0..10 { let _ = log_in("sam@example.com", "wrong") }
         assert post("password/reset", "{\"token\":\"${later[0]}\",\"password\":\"a different password\"}").status == 204
         assert log_in("sam@example.com", "a different password").status == 200
         // That used the last link up, so asking again sends one.
-        assert post("password/forgot", forgot).status == 204 && blood_tickets.emailed(lines).len() == 1
+        assert post("password/forgot", forgot).status == 204 && blood_tickets.emailed()?.len() == 1
     }
 }
 

@@ -47,7 +47,9 @@ An `Email` also has `cc`, `bcc` and `reply_to`. Each `send` opens a connection, 
 
 - **Someone can be refused while the others get it.** That isn't an error: look in `receipt.refused`.
 - **A receipt means the server has the email**, not that it arrived. If it can't deliver it, it writes to `from`.
+- **`server.check()` finds wrong settings** when your app starts, before there is an email to send. It doesn't connect.
 - **`timeout` covers all of it**, 60 seconds unless you change it. Looking up the server's name is the exception: that takes as long as the system lets it.
+- **Cancelling the task that sends** ends it at once with `NoAnswer`, or with `Uncertain` when the whole email had been sent.
 
 ## In your app and its tests
 

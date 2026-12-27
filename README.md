@@ -1,6 +1,6 @@
 # Blood tickets
 
-A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.25, to see how its HTTP routing works. What you send is saved in a SQLite file. Emails are shown in the terminal in place of being sent.
+A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.25, to see how its HTTP routing works. What you send is saved in a SQLite file. Emails go through your mail server, or are shown in the terminal when there isn't one.
 
 ```sh
 blood run blood_tickets.main -- seed     # once, to fill tickets.db with made-up data
@@ -16,7 +16,7 @@ Log in as `tariro@example.com`, who owns org 1 and is a member of org 2, `sam@ex
 |---|---|
 | `apps/blood-tickets` | The API |
 | [`pkg/openapi`](pkg/openapi/README.md) | Describes an API as OpenAPI 3.1, from its types and routes |
-| [`pkg/smtp`](pkg/smtp/README.md) | Sends email through an SMTP server. The API doesn't use it yet |
+| [`pkg/smtp`](pkg/smtp/README.md) | Sends email through an SMTP server |
 | [`pkg/swagger_ui`](pkg/swagger_ui/README.md) | The page to read and try an API |
 | [`pkg/validate`](pkg/validate/README.md) | Checks request bodies with rules written on their fields |
 
@@ -31,7 +31,7 @@ Each feature has its own folder in `apps/blood-tickets`:
 | `emails.blood` | What its emails say, for features that send any |
 | `scope.blood` | Which org, project or ticket the URL names, for features mounted under it |
 
-These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, `limits` counts tries, and `mail` writes emails and stands in for the service that sends them.
+These aren't features: `database` has the tables and runs queries, `server` has the settings and what surrounds every request, `secrets` hashes passwords and tokens, `clock` writes times, `limits` counts tries, and `mail` writes, saves and sends emails.
 
 Each folder is also a namespace: files in `teams` start with `namespace blood_tickets.teams`, and other features write `blood_tickets.teams.find(org, team)`. Every feature uses the same names, `Api` for its routes, `Live` for its handlers, and `Current` for what the URL names. `rules.blood` holds the validation rules more than one feature uses, and `paging` splits lists into pages. Mark anything other features shouldn't call `priv`.
 
@@ -39,11 +39,11 @@ An email is a `blood_tickets.mail.Message`: a subject and a list of `.Text`, `.C
 
 ## Running it
 
-`HOST`, `PORT` and `DATABASE_PATH` come from the environment, then `.env`, then the defaults in `.env.example`. A wrong value stops it from starting.
+Settings come from the environment, then `.env`, then the defaults. `.env.example` explains each one. A wrong value stops it from starting.
 
 **Logs** go to stderr: readable lines in a terminal, JSON anywhere else. Each request has a line when it starts and one when it is answered, with the same `trace_id`, which is also the answer's `X-Request-Id`. Queries, headers and bodies are never logged. Neither are health checks, or requests `http` refuses before a route sees them, such as a body over 1 MB (413).
 
-**Stopping** it with Ctrl+C or `SIGTERM` lets the requests it is answering finish, for up to five seconds.
+**Stopping** it with Ctrl+C or `SIGTERM` lets the requests it is answering finish, for up to five seconds, and then the email it is sending, for up to three.
 
 **Crashes** stop the whole server, since Blood can't recover from one: an overflow or a division by zero in any route ends every request. Whatever runs it must start it again when it exits. The last request in the log without an end is the one that did it.
 
@@ -62,6 +62,17 @@ It is SQLite, through Blood's own `sql.sqlite`, which is written in Blood and ke
 **When a query fails**, the reason is logged with the query, but not its values, and the answer is 500. It is 503 when another program held the file for over two seconds.
 
 **One request is answered at a time**, queries included. In a release build most take under a millisecond, checking a password takes 10 to 20 ms, and listing an org with 20,000 tickets takes 50 ms. Run one server for each database file.
+
+## Sending emails
+
+A request doesn't wait for the mail server. It saves its emails in the `emails` table, in the same transaction as everything else it does, so there is never an email about something that didn't happen. A second thread looks there every second and sends them one by one (`mail/worker.blood`).
+
+- **When it doesn't work**, the email is tried again after 30 seconds, then after twice as long each time, up to an hour. This goes on until the token in it stops working. A server that is down or refuses the login is no reason to give up on an email, so fix the settings and start the API again.
+- **It isn't tried again** when the server refuses the address or the email for good, or when the connection drops after all of it was sent. It may have arrived then. The log says so, as an error.
+- **If the API is killed while sending one**, that email is sent again later, so it can arrive twice.
+- **A sent email is deleted.** Until then its token is in the database as plain text, where every other token is only a hash.
+
+Without `SMTP_HOST` the same thread shows emails in the terminal. When the log goes anywhere else, it only says that one wasn't sent, since anyone with its token could log in.
 
 ## Who may do what
 

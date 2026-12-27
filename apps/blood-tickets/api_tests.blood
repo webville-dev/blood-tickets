@@ -2,29 +2,20 @@
 namespace blood_tickets
 
 /// The whole API. Provide it with a database: `sql.sqlite.MemoryWith(blood_tickets.in_memory())`.
-pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, Outbox, blood_tickets.limits.InMemory, blood_tickets.server.Guarded }
+pub bundle Testing = { std.Log.Null, std.sys.Clock.Test, std.sys.Random.Live, blood_tickets.limits.InMemory, blood_tickets.server.Guarded }
 
 /// An empty database in memory, with the tables.
 pub fn in_memory() -> sql.sqlite.MemoryOptions { sql.sqlite.MemoryOptions { migrations: blood_tickets.database.migrations() } }
 
-/// Puts emails in the log, for tests that need what is in them: the plain text, then the HTML.
-priv layer Outbox: blood_tickets.mail.Mail needs { std.Log } {
-    fn send(_to: str, message: blood_tickets.mail.Message) {
-        let email = blood_tickets.mail.write(message)
-        std.Log.info("${email.subject}\n\n${email.text}")
-        std.Log.info(email.html)
-    }
+/// The tokens emailed since the last time. Nothing sends the emails here, so they are still saved.
+pub fn emailed() -> Vec<str> needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    let texts = [e.text.clone() for e in blood_tickets.database.all<Emailed>(sql"select subject, text, html from emails order by id")?]
+    let _ = blood_tickets.database.run(sql"delete from emails")?
+    [std.text.split(std.text.split(t, "use this token:\n\n")[1], "\n")[0].clone() for t in texts]
 }
 
-/// The tokens emailed since the last time.
-pub fn emailed(lines: log.Ring.Buffer) -> Vec<str> {
-    let tokens: Vec<str> = []
-    for line in lines.drain() {
-        let around = std.text.split(line.msg, "use this token:\n\n")
-        if around.len() == 2 { tokens.push(std.text.split(around[1], "\n")[0].clone()) }
-    }
-    tokens
-}
+@derive(sql.Row)
+priv struct Emailed { subject: str, text: str, html: str }
 
 /// The made-up data, with everyone in it logged in.
 pub fn prepare() needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
@@ -139,17 +130,15 @@ test "a new user brings an org or an invitation, never both" {
 }
 
 test "a password is chosen again with the link from an email, once and within the hour" {
-    let lines = log.Ring.Buffer.new(20)
-    defer lines.close()
-    provide { Testing, log.Ring(lines), sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
         prepare()?
         assert log_in(blood_tickets.database.PASSWORD) == 200
-        let reset = "{\"token\":\"${forget(lines)}\",\"password\":\"a different password\"}"
+        let reset = "{\"token\":\"${forget()?}\",\"password\":\"a different password\"}"
         assert status(.Post, "/auth/password/reset", reset) == 204
         assert log_in(blood_tickets.database.PASSWORD) == 401
         assert log_in("a different password") == 200
         assert status(.Post, "/auth/password/reset", reset) == 410
-        let late = "{\"token\":\"${forget(lines)}\",\"password\":\"a different password\"}"
+        let late = "{\"token\":\"${forget()?}\",\"password\":\"a different password\"}"
         std.sys.Clock.Test.advance(std.time.seconds(3601))
         assert status(.Post, "/auth/password/reset", late) == 410
     }
@@ -160,27 +149,25 @@ priv fn log_in(password: str) -> u16 needs { http.App } {
 }
 
 /// The token in the email that Sam gets after forgetting a password.
-priv fn forget(lines: log.Ring.Buffer) -> str needs { http.App } {
+priv fn forget() -> str needs { http.App, blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
     let _ = status(.Post, "/auth/password/forgot", "{\"email\":\"sam@example.com\"}")
-    emailed(lines)[0].clone()
+    emailed()?[0].clone()
 }
 
 test "an email says the same in plain text and HTML, and a name can't add anything to it" {
-    let lines = log.Ring.Buffer.new(20)
-    defer lines.close()
-    provide { Testing, log.Ring(lines), sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+    provide { Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
         prepare()?
         assert status(.Patch, "/orgs/1", "{\"name\":\"A&B\\r\\n\\r\\n<a href='//evil.com'>Pay</a>\"}") == 200
         assert status(.Post, "/orgs/1/invitations", "{\"email\":\"ada@example.com\",\"role\":\"MEMBER\"}") == 201
-        let sent = [l.msg.clone() for l in lines.drain() if std.text.contains(l.msg, "invited you")]
+        let sent = blood_tickets.database.one<Emailed>(sql"select subject, text, html from emails")?
         let name = "A&B    <a href='//evil.com'>Pay</a>"
-        let text = std.text.split(sent[0], "\n\n")
-        assert text.len() == 4 && text[0] == "Join ${name}"
-        assert text[1] == "Tariro Moyo invited you to ${name}. To join, use this token:"
+        let text = std.text.split(sent.text, "\n\n")
+        assert text.len() == 3 && sent.subject == "Join ${name}"
+        assert text[0] == "Tariro Moyo invited you to ${name}. To join, use this token:"
         let escaped = "A&amp;B    &lt;a href=&#39;//evil.com&#39;&gt;Pay&lt;/a&gt;"
-        assert std.text.contains(sent[1], ">Join ${escaped}</h1>")
-        assert std.text.contains(sent[1], ">Tariro Moyo invited you to ${escaped}. To join, use this token:</p>")
-        assert std.text.contains(sent[1], ">${text[2]}</p>")
+        assert std.text.contains(sent.html, ">Join ${escaped}</h1>")
+        assert std.text.contains(sent.html, ">Tariro Moyo invited you to ${escaped}. To join, use this token:</p>")
+        assert std.text.contains(sent.html, ">${text[1]}</p>")
     }
 }
 

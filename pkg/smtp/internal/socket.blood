@@ -49,6 +49,7 @@ fails { smtp.Error } {
 
 priv const HUNG_UP: Lost = Lost { problem: "The server hung up" }
 priv const TOO_SLOW: Lost = Lost { problem: "The server took too long" }
+priv const CANCELLED: Lost = Lost { problem: "Sending was cancelled" }
 
 /// Tries each of the server's addresses, giving each a fair share of the time that is left.
 priv fn connect(server: smtp.Server, deadline: u64) -> std.sync.Mutex<Line>
@@ -256,7 +257,7 @@ priv fn wait(link: Link, goal: std.sys.InterestFlag, deadline: u64) needs { std.
 
 priv fn wait_for(fd: std.os.BorrowedFd, goal: std.sys.InterestFlag, deadline: u64) needs { std.sys.Poll, std.sys.Clock } fails { Lost } {
     let ready = try { is_ready(fd, goal, deadline)? } catch { e => fail Lost { problem: "The connection broke: ${e}" } }
-    if !ready { fail TOO_SLOW }
+    if !ready { fail if std.tasks.scope_cancelled() { CANCELLED } else { TOO_SLOW } }
 }
 
 priv fn is_ready(fd: std.os.BorrowedFd, goal: std.sys.InterestFlag, deadline: u64) -> bool
@@ -270,6 +271,8 @@ fails { std.sys.IoError } {
         let now = std.sys.Clock.now()
         if now >= deadline { return false }
         if std.sys.Poll.wait(mut poll, mut events, .Some(deadline - now))? > 0 { return true }
+        // A cancelled wait ends early, as if nothing had happened.
+        if std.tasks.scope_cancelled() { return false }
     }
     false
 }

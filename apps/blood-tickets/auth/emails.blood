@@ -1,23 +1,25 @@
 namespace blood_tickets.auth
 
-/// The email with a new token, and how many seconds the token works for.
-priv fn email(purpose: Purpose, token: str) -> (blood_tickets.mail.Message, i64) {
+/// The email with a new token.
+priv fn email(purpose: Purpose, token: str) -> blood_tickets.mail.Message {
     match purpose {
-        .ResetPassword => (blood_tickets.mail.Message {
+        .ResetPassword => blood_tickets.mail.Message {
             subject: "Choose a new password",
             parts: [
                 .Text("To choose a new password, use this token:"),
                 .Code(token.clone()),
                 .Small("It works once, within an hour. If you didn't ask for this, ignore this email: your password stays the same."),
             ],
-        }, blood_tickets.clock.HOUR),
-        .VerifyEmail => (blood_tickets.mail.Message {
+            lasts: blood_tickets.clock.HOUR,
+        },
+        .VerifyEmail => blood_tickets.mail.Message {
             subject: "Verify your email address",
             parts: [
                 .Text("To show that this address is yours, use this token:"),
                 .Code(token.clone()),
                 .Small("It works once, within 7 days. If you didn't sign up, ignore this email."),
             ],
-        }, 7 * blood_tickets.clock.DAY),
+            lasts: 7 * blood_tickets.clock.DAY,
+        },
     }
 }

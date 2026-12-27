@@ -9,12 +9,20 @@ pub fn main() -> u8 fails { http.RouteConflict, ratelimit.Error, sql.Error } {
         provide { std.Log.Null, log.Stderr(log.Stderr.Config { format }) } {
             try {
                 let settings = blood_tickets.server.Settings.load()?
+                let mail = settings.outgoing()?
                 let args = std.os.args()
-                provide { sql.sqlite.Open(settings.database_path, blood_tickets.database.OPTIONS), blood_tickets.mail.InLog(terminal) } {
+                provide { sql.sqlite.Open(settings.database_path, blood_tickets.database.OPTIONS) } {
                     let added = sql.migrate(blood_tickets.database.migrations())?
                     if added > 0 { std.Log.info("Ran ${added} migrations on ${settings.database_path}") }
                     if args.len() == 0 {
-                        provide { blood_tickets.limits.InMemory, blood_tickets.server.Guarded, blood_tickets.server.Logged } { serve(settings)? }
+                        provide { std.tasks.PoolTasks, blood_tickets.limits.InMemory, blood_tickets.server.Guarded, blood_tickets.server.Logged } {
+                            if mail.server is .Some(server) {
+                                std.Log.info("Sending emails through ${server.host}:${server.usual_port()}")
+                                provide { smtp.Live(server) } { run(settings, mail.from)? }
+                            } else {
+                                provide { blood_tickets.mail.InLog(terminal) } { run(settings, mail.from)? }
+                            }
+                        }
                         0
                     } else if args.len() == 1 && args[0] == "seed" {
                         seed(settings.database_path)?
@@ -68,16 +76,43 @@ priv fn fill() needs { blood_tickets.database.Queries, std.sys.Clock } fails { s
     sql.tx_write({ mut tx => provide { sql.InTx(tx.id()) } { blood_tickets.database.seed()? } })?
 }
 
-/// Until it is told to stop with Ctrl+C or `SIGTERM`. It then takes no new requests, and gives the
-/// ones it has five seconds to finish.
-priv fn serve(settings: blood_tickets.server.Settings) needs {
-    http.App, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals,
+/// Answers requests, and sends their emails on another thread.
+priv fn run(settings: blood_tickets.server.Settings, from: smtp.Address) needs {
+    http.App, blood_tickets.database.Queries, smtp.Mail, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks,
 } fails { std.sys.IoError, http.RouteConflict } {
+    // Before the other thread starts: one that starts earlier still lets a signal end the program.
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { std.sys.Signals.close(move signals) ?? () }
+    let stop = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move stop)
+    let stopped = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move stopped)
+    scope {
+        let worker = fork {
+            blood_tickets.mail.work(from, stop)
+            stopped.notify_all()
+        }
+        defer {
+            stop.notify_all()
+            // Cutting an email off can leave it unknown whether it was sent, so it gets time to finish.
+            if !stopped.wait_timeout(LAST_EMAIL) { std.Log.warn("Stopping in the middle of an email") }
+            std.tasks.Task.cancel(move worker)
+        }
+        serve(settings, signals)?
+    }
+    std.Log.info("Stopped")
+}
+
+/// How long the email being sent gets when the server stops, in nanoseconds.
+priv const LAST_EMAIL: u64 = 3_000_000_000
+
+/// Until it is told to stop with Ctrl+C or `SIGTERM`. It then takes no new requests, and gives the
+/// ones it has five seconds to finish.
+priv fn serve(settings: blood_tickets.server.Settings, signals: std.sys.SignalWatcher) needs {
+    http.App, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals,
+} fails { std.sys.IoError, http.RouteConflict } {
     let listener = http.listen_on(settings.host.ip.bits(), settings.port)?
     defer { std.sys.Net.close(move listener) ?? () }
     std.Log.info("Listening on http://localhost:${settings.port}/api/docs")
     http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
-    std.Log.info("Stopped")
 }

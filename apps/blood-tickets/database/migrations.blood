@@ -17,6 +17,7 @@ pub fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 4, name: "tickets", up: TICKETS },
         sql.Migration { version: 5, name: "ticket versions", up: TICKET_VERSIONS },
         sql.Migration { version: 6, name: "idempotency keys", up: IDEMPOTENCY_KEYS },
+        sql.Migration { version: 7, name: "emails", up: EMAILS },
     ]
 }
 
@@ -186,4 +187,20 @@ create table idempotency_keys (
     primary key (user_id, key)
 ) strict;
 create index idempotency_keys_expires on idempotency_keys (expires_at);
+"""
+
+/// Emails that still have to be sent. One is deleted once it is sent, since it can hold a token that
+/// lets someone in. Those are only kept as hashes everywhere else.
+priv const EMAILS: str = """
+create table emails (
+    id integer primary key autoincrement,
+    recipient text not null,
+    subject text not null,
+    text text not null,
+    html text not null,
+    tries integer not null default 0,
+    try_at text not null,
+    expires_at text not null
+) strict;
+create index emails_try_at on emails (try_at);
 """

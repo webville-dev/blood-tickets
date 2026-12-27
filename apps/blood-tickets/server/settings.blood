@@ -7,13 +7,23 @@ pub struct Settings {
     @config.Config(key: "HOST") pub host: Host = LOCAL,
     @config.Config(key: "PORT") pub port: u16 = 8080,
     @config.Config(key: "DATABASE_PATH") pub database_path: str = DATABASE,
+    @config.Config(key: "SMTP_HOST") priv smtp_host: Option<str>,
+    @config.Config(key: "SMTP_PORT") priv smtp_port: Option<u16>,
+    @config.Config(key: "SMTP_SECURITY") priv smtp_security: Security = STARTTLS,
+    @config.Config(key: "SMTP_USER") priv smtp_user: Option<str>,
+    @config.Config(key: "SMTP_PASSWORD") priv smtp_password: Option<std.Redacted<str>>,
+    @config.Config(key: "MAIL_FROM") priv mail_from: Option<str>,
 }
 
 @derive(Copy)
 pub struct Host { pub ip: std.sys.Ipv4Addr }
 
+@derive(Copy)
+priv struct Security { kind: smtp.Security }
+
 priv const DATABASE: str = "tickets.db"
 priv const LOCAL: Host = Host { ip: std.sys.Ipv4Addr.LOCALHOST }
+priv const STARTTLS: Security = Security { kind: .StartTls }
 
 impl config.Value for Host {
     fn from_config(raw: str, key: str, origin: config.Origin) -> Host fails { config.Error } {
@@ -26,8 +36,68 @@ impl config.Value for Host {
     }
 }
 
+impl config.Value for Security {
+    fn from_config(raw: str, key: str, origin: config.Origin) -> Security fails { config.Error } {
+        let kind: smtp.Security = match raw {
+            "starttls" => .StartTls,
+            "tls" => .Tls,
+            "none" => .Unencrypted,
+            _ => {
+                let wrong = config.Error.new()
+                wrong.push(config.Issue.invalid_value(key, "starttls, tls or none", raw, .Some(origin.clone()), false))
+                fail move wrong
+            },
+        }
+        Security { kind }
+    }
+}
+
 /// From the environment, then a `.env` file, then the defaults above. Every wrong value is reported
 /// at once.
 pub fn Settings.load() -> Settings needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
-    config.Loader.new().with_dotenv_file(".env", true).with_env_keys(["HOST", "PORT", "DATABASE_PATH"]).decode<Settings>()?
+    config.Loader.new().with_dotenv_file(".env", true).with_env_keys([
+        "HOST", "PORT", "DATABASE_PATH", "SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM",
+    ]).decode<Settings>()?
+}
+
+/// Who emails are from, and the server that sends them, if there is one.
+pub struct Outgoing { pub from: smtp.Address, pub server: Option<smtp.Server> }
+
+/// Half of the settings for a mail server is a mistake: without this, emails would quietly go nowhere.
+pub fn Settings.outgoing(s: Settings) -> Outgoing fails { config.Error } {
+    let user = given(s.smtp_user)
+    let password: Option<str> = if s.smtp_password is .Some(p) { given(.Some(p.expose().to_owned())) } else { .None }
+    let sender = given(s.mail_from)
+    let .Some(host) = given(s.smtp_host) else {
+        if user.is_some() || password.is_some() || sender.is_some() { fail wrong("SMTP_HOST", .Missing, "the other mail settings need it") }
+        return Outgoing { from: address("tickets@localhost")?, server: .None }
+    }
+    let .Some(from) = sender else { fail wrong("MAIL_FROM", .Missing, "SMTP_HOST needs an address that emails come from") }
+    let login: Option<smtp.Login> = match (user, password) {
+        (.Some(user), .Some(password)) => .Some(smtp.Login { user: user.clone(), password: password.clone() }),
+        (.None, .None) => .None,
+        (.Some(_), .None) => fail wrong("SMTP_PASSWORD", .Missing, "SMTP_USER needs it"),
+        (.None, .Some(_)) => fail wrong("SMTP_USER", .Missing, "SMTP_PASSWORD needs it"),
+    }
+    let server = smtp.Server { host, port: s.smtp_port, security: s.smtp_security.kind, login }
+    try { server.check()? } catch {
+        smtp.Error.Invalid { problem } => fail wrong("SMTP_HOST", .InvalidValue, problem),
+        e => fail wrong("SMTP_HOST", .InvalidValue, "${e}"),
+    }
+    Outgoing { from: address(from)?, server: .Some(server) }
+}
+
+/// Leaves out what is blank, as `docker compose` passes on settings that aren't there.
+priv fn given(setting: Option<str>) -> Option<str> {
+    if setting is .Some(s) && s != "" { .Some(s.clone()) } else { .None }
+}
+
+priv fn address(from: str) -> smtp.Address fails { config.Error } {
+    try { smtp.address(from, "Blood tickets")? } catch { smtp.BadAddress { problem } => fail wrong("MAIL_FROM", .InvalidValue, problem) }
+}
+
+priv fn wrong(key: str, kind: config.IssueKind, message: str) -> config.Error {
+    let all = config.Error.new()
+    all.push(config.Issue { key: key.clone(), kind, message: message.clone(), origin: .None, secret: false })
+    all
 }
