@@ -1,0 +1,160 @@
+/// The conversation with the server: each line sent, the answer it needs, and what a different one
+/// means. RFC 5321, with STARTTLS from RFC 3207 and logins from RFC 4954.
+namespace smtp.internal
+
+/// The connection, so that a test can be the server.
+pub service Wire {
+    /// Waits for the server to send something and adds it to `into`.
+    fn read(mut into: std.bytes.Bytes) fails { Lost }
+    fn write(bytes: [u8]) fails { Lost }
+    /// Switches to TLS, and checks that it is the right server.
+    fn secure() fails { smtp.Error }
+    /// Whether the server is on this machine.
+    fn is_local() -> bool
+}
+
+/// The connection is of no more use.
+pub struct Lost { pub problem: str }
+
+/// Whether the settings could work at all. Nobody has been connected to yet.
+pub fn check_server(s: smtp.Server) fails { smtp.Error } {
+    if s.timeout.ns <= 0 { fail .Invalid { problem: "The timeout must be more than zero" } }
+    if s.login is .Some(l) {
+        // A NUL would end the user name early.
+        if has_control(l.user) || has_control(l.password) {
+            fail .Invalid { problem: "A user name or password can't have line breaks or control characters" }
+        }
+        // Servers can refuse a line over 512 characters, and this becomes one a third longer.
+        if l.user.len() + l.password.len() > 370 { fail .Invalid { problem: "The user name and password are too long" } }
+    }
+}
+
+pub fn deliver(server: smtp.Server, letter: Letter) -> smtp.Receipt needs { Wire } fails { smtp.Error } {
+    // Nothing depends on the answer, so it isn't waited for.
+    defer Wire.write("QUIT\r\n") ?? ()
+    try { talk(server, letter)? } catch {
+        Lost { problem } => fail .NoAnswer { problem },
+        e => fail e,
+    }
+}
+
+priv fn talk(server: smtp.Server, letter: Letter) -> smtp.Receipt needs { Wire } fails { Lost, smtp.Error } {
+    let inbox = std.bytes.Bytes.new()
+    if server.security is .Tls { Wire.secure()? }
+    expect(.Greeting, reply(mut inbox)?, 2)?
+    let hello = "EHLO ${letter.from.domain()}"
+    let offers = expect(.Hello, ask(mut inbox, hello)?, 2)?
+    if server.security is .StartTls {
+        // Never carry on without: that is just what someone in between would want.
+        if !has_offer(offers, "STARTTLS") { fail .NotSecure { problem: "The server doesn't offer STARTTLS" } }
+        expect(.StartTls, ask(mut inbox, "STARTTLS")?, 2)?
+        // Someone in between can add lines here that would pass for ones sent over TLS.
+        if inbox.len() > 0 { fail .NotSecure { problem: "Something was sent ahead of TLS" } }
+        Wire.secure()?
+        offers = expect(.Hello, ask(mut inbox, hello)?, 2)?
+    }
+    if server.login is .Some(l) {
+        if server.security is .Unencrypted && !Wire.is_local() {
+            fail .NotSecure { problem: "It won't log in without TLS, since anyone could read the password" }
+        }
+        log_in(mut inbox, l, offers)?
+    }
+
+    expect(.From, ask(mut inbox, "MAIL FROM:<${letter.from.email()}>")?, 2)?
+    let refused: Vec<smtp.Refusal> = []
+    for email in letter.to {
+        let answer = ask(mut inbox, "RCPT TO:<${email}>")?
+        // It is about to hang up, so it isn't about this address.
+        if answer.code == 421 { fail .Refused { step: .To, reply: answer } }
+        if answer.code / 100 != 2 { refused.push(smtp.Refusal { email: email.clone(), reply: answer }) }
+    }
+    if refused.len() == letter.to.len() { fail .NobodyAccepted { refused } }
+
+    expect(.Body, ask(mut inbox, "DATA")?, 3)?
+    // A line with only a dot ends the email, so one that starts with a dot gets another.
+    Wire.write(letter.text.replace("\r\n.", "\r\n.."))?
+    // From here the server may have taken it, whatever else goes wrong.
+    let last = try { ask(mut inbox, ".")? } catch { Lost { problem } => fail .Uncertain { problem } }
+    smtp.Receipt { id: letter.id.clone(), reply: expect(.Body, last, 2)?, refused }
+}
+
+priv fn log_in(mut inbox: std.bytes.Bytes, l: smtp.Login, offers: smtp.Reply) needs { Wire } fails { Lost, smtp.Error } {
+    let last = if has_offer(offers, "AUTH", "PLAIN") {
+        ask(mut inbox, "AUTH PLAIN ${base64("\0${l.user}\0${l.password}")}")?
+    } else if has_offer(offers, "AUTH", "LOGIN") {
+        expect(.Login, ask(mut inbox, "AUTH LOGIN")?, 3)?
+        expect(.Login, ask(mut inbox, base64(l.user))?, 3)?
+        ask(mut inbox, base64(l.password))?
+    } else {
+        fail .Invalid { problem: "The server doesn't offer a login with a user name and password" }
+    }
+    let _ = expect(.Login, last, 2)?
+}
+
+priv fn base64(text: str) -> str { std.enc.base64_str(text, .Standard) }
+
+/// Whether the answer to EHLO has a line that starts with `name`, and has `value` after it.
+priv fn has_offer(hello: smtp.Reply, name: str, value: str = "") -> bool {
+    // The first line is a greeting.
+    let lines = std.text.split(hello.text, "\n")
+    for i in 1..lines.len() {
+        let words = std.text.split(std.text.ascii_upper_str(lines[i]), " ")
+        if words[0] == name && (value == "" || words.contains(value)) { return true }
+    }
+    false
+}
+
+priv fn expect(step: smtp.Step, move answer: smtp.Reply, kind: u16) -> smtp.Reply fails { smtp.Error } {
+    if answer.code / 100 != kind { fail .Refused { step, reply: answer } }
+    answer
+}
+
+priv fn ask(mut inbox: std.bytes.Bytes, line: str) -> smtp.Reply needs { Wire } fails { Lost } {
+    Wire.write("${line}\r\n")?
+    reply(mut inbox)?
+}
+
+/// One answer: `250-` lines and then a `250 ` one. Real ones are short, so a server that never ends
+/// one can't fill the memory.
+priv fn reply(mut inbox: std.bytes.Bytes) -> smtp.Reply needs { Wire } fails { Lost } {
+    let code: u16 = 0
+    let lines: Vec<str> = []
+    while lines.len() < 100 {
+        let line = read_line(mut inbox)?
+        let digits = std.bytes.of_str(line)
+        if digits.len() < 3 || !digits[0..3].to_vec().all({ b => b >= '0' && b <= '9' }) { fail NONSENSE }
+        let this = (digits[0] - '0').to_u16() * 100 + (digits[1] - '0').to_u16() * 10 + (digits[2] - '0').to_u16()
+        if this < 200 || lines.len() > 0 && this != code { fail NONSENSE }
+        code = this
+        let ends = digits.len() == 3 || digits[3] == ' '
+        if !ends && digits[3] != '-' { fail NONSENSE }
+        lines.push(if digits.len() > 4 { std.text.trim(line[4..]).clone() } else { "" })
+        if ends { return smtp.Reply { code, detail: detail(lines[0]), text: std.text.join(lines, "\n") } }
+    }
+    fail NONSENSE
+}
+
+priv const NONSENSE: Lost = Lost { problem: "The server's answer made no sense" }
+
+priv fn read_line(mut inbox: std.bytes.Bytes) -> str needs { Wire } fails { Lost } {
+    while true {
+        if std.bytes.find_byte_opt(inbox.view_of(), '\n') is .Some(end) {
+            let line = std.bytes.Bytes.new()
+            // It may be shown in a terminal or a log.
+            for b in inbox.view_range(0, end) { line.push_byte(if b < 32 || b == 127 { ' ' } else { b }) }
+            inbox.consume(end + 1)
+            return line.into_str_lossy()
+        }
+        if inbox.len() > 2000 { fail NONSENSE }
+        Wire.read(mut inbox)?
+    }
+    fail NONSENSE
+}
+
+/// `5.1.1`, when the text starts with that. RFC 3463.
+priv fn detail(text: str) -> Option<str> {
+    let word = std.text.split(text, " ")[0]
+    let parts = std.text.split(word, ".")
+    let is_code = parts.len() == 3 && parts.all({ p => p != "" && p.len() <= 3 && std.bytes.of_str(p).all({ b => b >= '0' && b <= '9' }) })
+    if is_code { .Some(word.clone()) } else { .None }
+}

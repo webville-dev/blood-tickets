@@ -1,0 +1,55 @@
+namespace smtp
+
+/// An email address that can be sent to, and the name shown beside it. Only [[address]] makes one.
+@derive(Eq, Show)
+pub struct Address { priv email: str, priv name: str }
+
+@derive(Eq, Show)
+pub struct BadAddress { pub problem: str }
+
+/// `kofi@example.com`, with the name to show if there is one:
+///
+///     smtp.address("kofi@example.com", "Kofi Mensah")?
+///
+/// All of `email` must be one plain address. Text such as `Kofi <kofi@example.com>` is refused, not
+/// searched for an address, because an attacker can make that find another one. So are quotes and
+/// comments, and letters outside English: write such a domain in its `xn--` form.
+pub fn address(email: str, name: str = "") -> Address fails { BadAddress } {
+    let parts = std.text.split(email, "@")
+    if parts.len() != 2 { fail BadAddress { problem: "An email address has one @" } }
+    if !is_local_part(parts[0]) { fail BadAddress { problem: "The part before the @ isn't valid" } }
+    if !is_domain(parts[1]) { fail BadAddress { problem: "The part after the @ isn't a valid domain" } }
+    if smtp.internal.has_control(name) { fail BadAddress { problem: "A name can't have line breaks or control characters" } }
+    Address { email: email.clone(), name: name.clone() }
+}
+
+pub fn Address.email(a: Address) -> str { a.email.clone() }
+pub fn Address.name(a: Address) -> str { a.name.clone() }
+
+pub fn Address.domain(a: Address) -> str { std.text.split(a.email, "@")[1].clone() }
+
+priv const IN_LOCAL_PART: str = "!#$$%&'*+-/=?^_`{|}~"
+
+priv fn is_local_part(text: str) -> bool {
+    if text.len() > 64 { return false }
+    for word in std.text.split(text, ".") {
+        if word == "" { return false }
+        for b in std.bytes.of_str(word) {
+            if !is_letter_or_digit(b) && !std.bytes.of_str(IN_LOCAL_PART).contains(b) { return false }
+        }
+    }
+    true
+}
+
+priv fn is_domain(text: str) -> bool {
+    if text.len() > 253 { return false }
+    for label in std.text.split(text, ".") {
+        if label == "" || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        for b in std.bytes.of_str(label) {
+            if !is_letter_or_digit(b) && b != '-' { return false }
+        }
+    }
+    true
+}
+
+priv fn is_letter_or_digit(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' }

@@ -1,0 +1,292 @@
+namespace smtp
+
+/// What the server and the email were made to say in one conversation.
+priv service Talk {
+    /// Everything we sent, with `<TLS>` where it was switched on.
+    fn sent() -> str
+}
+
+priv struct Script { left: Vec<str>, sent: str }
+
+/// A server that says each of `says` in turn, whatever it hears, and then hangs up.
+priv layer Scripted(says: Vec<str>, is_local: bool): smtp.internal.Wire, Talk {
+    let script: std.sync.Mutex<Script> = start(says);
+
+    fn read(mut into: std.bytes.Bytes) fails { smtp.internal.Lost } {
+        let next = script.with { mut s => s.left.remove(0) ?? "" }
+        if next == "" { fail smtp.internal.Lost { problem: "The server hung up" } }
+        into.push_str(next)
+    }
+
+    fn write(bytes: [u8]) { script.with { mut s => s.sent.push(std.text.from_utf8_lossy(bytes)) } }
+    fn secure() { script.with { mut s => s.sent.push("<TLS>\r\n") } }
+    fn is_local() -> bool { is_local }
+    fn sent() -> str { script.with { mut s => s.sent.clone() } }
+}
+
+priv fn start(says: Vec<str>) -> std.sync.Mutex<Script> {
+    std.sync.Mutex.new<Script>(Script { left: says.clone(), sent: "" })
+}
+
+priv struct Outcome { result: Result<Receipt, Error>, sent: str }
+
+/// Sends `email` to a server that says `says`.
+priv fn talk(server: Server, email: Email, says: [str], is_local: bool = false) -> Outcome {
+    provide { Scripted(says.to_vec(), is_local), std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        let result = try {
+            smtp.internal.check_server(server)?
+            smtp.internal.deliver(server, smtp.internal.letter(email)?)?
+        }
+        Outcome { result: move result, sent: Talk.sent() }
+    }
+}
+
+priv fn hello() -> Email fails { BadAddress } {
+    Email { from: address("tickets@example.com", "Tickets")?, to: [address("kofi@example.org")?], subject: "Hello", text: "Hi Kofi" }
+}
+
+priv fn server(security: Security = Security.Unencrypted, login: Option<Login> = .None) -> Server {
+    Server { host: "mail.example.com", security, login: login.clone() }
+}
+
+priv fn ama() -> Option<Login> { .Some(Login { user: "ama", password: "s3cret" }) }
+
+/// Everything we sent, as lines.
+priv fn lines(o: Outcome) -> Vec<str> { [l.clone() for l in std.text.split(o.sent, "\r\n")] }
+
+/// The lines of the email itself, from `Subject`.
+priv fn message(o: Outcome) -> Vec<str> {
+    let after = std.text.split(o.sent, "\r\nSubject: ")
+    let email = std.text.split(after[1], "\r\n.\r\n")
+    [l.clone() for l in std.text.split("Subject: ${email[0]}", "\r\n")]
+}
+
+/// The error, or an empty text if it was sent.
+priv fn error(o: Outcome) -> str { if o.result is .Err(e) { "${e}" } else { "" } }
+priv fn can_retry(o: Outcome) -> bool { if o.result is .Err(e) { e.can_retry() } else { false } }
+
+priv fn both(a: [str], b: [str]) -> Vec<str> {
+    let all = a.to_vec()
+    all.append_cloned(b.to_vec())
+    all
+}
+
+/// What `Random.Fixed` always gives.
+priv const RANDOM: str = "e220a8397b1dcdaf6e789e6aa1b965f4"
+
+/// All that a server without TLS says when it takes an email for one person.
+priv const YES: [str; 6] = ["220 ready\r\n", "250 hello\r\n", "250 ok\r\n", "250 ok\r\n", "354 go on\r\n", "250 2.0.0 queued as 42\r\n"]
+
+test "It switches to TLS before it logs in and sends" {
+    let o = talk(server(.StartTls, ama()), hello()?, [
+        "220 mail.example.com ready\r\n", "250-mail.example.com\r\n250-starttls\r\n250 AUTH LOGIN\r\n", "220 go on\r\n",
+        "250-mail.example.com\r\n250 AUTH LOGIN PLAIN\r\n", "235 2.7.0 welcome\r\n",
+        "250 ok\r\n", "250 ok\r\n", "354 go on\r\n", "250 2.0.0 queued as 42\r\n",
+    ])
+    let id = "<${RANDOM}@example.com>"
+    assert lines(o) == [
+        "EHLO example.com", "STARTTLS", "<TLS>", "EHLO example.com", "AUTH PLAIN AGFtYQBzM2NyZXQ=",
+        "MAIL FROM:<tickets@example.com>", "RCPT TO:<kofi@example.org>", "DATA",
+        "Date: Thu, 01 Jan 1970 00:00:00 +0000", "Message-ID: ${id}",
+        "From: \"Tickets\"", " <tickets@example.com>", "To: kofi@example.org", "Subject: Hello", "MIME-Version: 1.0",
+        "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: quoted-printable", "",
+        "Hi Kofi", ".", "QUIT", "",
+    ]
+    assert o.result == .Ok(Receipt { id, reply: Reply { code: 250, detail: .Some("2.0.0"), text: "2.0.0 queued as 42" }, refused: [] })
+}
+
+test "With `Tls`, nothing is said before TLS" {
+    let o = talk(server(.Tls), hello()?, YES)
+    assert error(o) == ""
+    assert lines(o)[0..2].to_vec() == ["<TLS>", "EHLO example.com"]
+}
+
+test "Nothing private is sent when TLS can't be trusted" {
+    let hidden = talk(server(.StartTls, ama()), hello()?, ["220 ready\r\n", "250-hello\r\n250-XSTARTTLS\r\n250 AUTH PLAIN\r\n"])
+    assert hidden.result == .Err(.NotSecure { problem: "The server doesn't offer STARTTLS" })
+    assert lines(hidden) == ["EHLO example.com", "QUIT", ""]
+
+    // What someone in between adds would be read as if it came over TLS.
+    let forged = talk(server(.StartTls, ama()), hello()?, ["220 ready\r\n", "250-hello\r\n250 STARTTLS\r\n", "220 go on\r\n250 AUTH PLAIN\r\n"])
+    assert forged.result == .Err(.NotSecure { problem: "Something was sent ahead of TLS" })
+    assert lines(forged) == ["EHLO example.com", "STARTTLS", "QUIT", ""]
+}
+
+test "It only logs in without TLS on this machine" {
+    let says = ["220 ready\r\n", "250-hello\r\n250 AUTH PLAIN\r\n", "235 ok\r\n", "250 ok\r\n", "250 ok\r\n", "354 go on\r\n", "250 ok\r\n"]
+    let far = talk(server(.Unencrypted, ama()), hello()?, says)
+    assert error(far).contains("NotSecure")
+    assert lines(far) == ["EHLO example.com", "QUIT", ""]
+    assert error(talk(server(.Unencrypted, ama()), hello()?, says, true)) == ""
+}
+
+test "It logs in the way the server offers" {
+    let old = talk(server(.Tls, ama()), hello()?, [
+        "220 ready\r\n", "250-hello\r\n250-AUTH=PLAIN\r\n250 auth login\r\n", "334 VXNlcm5hbWU6\r\n", "334 UGFzc3dvcmQ6\r\n", "235 ok\r\n",
+        "250 ok\r\n", "250 ok\r\n", "354 go on\r\n", "250 ok\r\n",
+    ])
+    assert lines(old)[2..5].to_vec() == ["AUTH LOGIN", "YW1h", "czNjcmV0"]
+
+    let neither = talk(server(.Tls, ama()), hello()?, ["220 ready\r\n", "250-hello AUTH PLAIN\r\n250 AUTH PLAINX X-LOGIN CRAM-MD5-PLUS\r\n"])
+    assert error(neither).contains("Invalid")
+    assert lines(neither) == ["<TLS>", "EHLO example.com", "QUIT", ""]
+
+    let wrong = talk(server(.Tls, ama()), hello()?, ["220 ready\r\n", "250-hello\r\n250 AUTH PLAIN\r\n", "535 5.7.8 Wrong password\r\n"])
+    assert wrong.result == .Err(.Refused { step: .Login, reply: Reply { code: 535, detail: .Some("5.7.8"), text: "5.7.8 Wrong password" } })
+    assert !can_retry(wrong)
+}
+
+test "Someone the server refuses doesn't stop it for the others" {
+    let email = hello()?
+    email.to.push(address("gone@example.org")?)
+    email.cc = [address("esi@example.org")?, address("kofi@example.org")?]
+    email.bcc = [address("boss@example.org")?]
+    let start = ["220 ready\r\n", "250 hello\r\n", "250 ok\r\n"]
+
+    let some = talk(server(), email, both(start, ["250 ok\r\n", "550 5.1.1 No such mailbox\r\n", "250 ok\r\n", "251 ok\r\n", "354 go on\r\n", "250 ok\r\n"]))
+    let .Ok(receipt) = some.result else { fail BadAddress { problem: error(some) } }
+    assert receipt.refused == [Refusal { email: "gone@example.org", reply: Reply { code: 550, detail: .Some("5.1.1"), text: "5.1.1 No such mailbox" } }]
+    let sent = lines(some)
+    assert sent[2..6].to_vec() == ["RCPT TO:<kofi@example.org>", "RCPT TO:<gone@example.org>", "RCPT TO:<esi@example.org>", "RCPT TO:<boss@example.org>"]
+    // Nobody can see who is in `bcc`.
+    assert std.text.split(some.sent, "boss@example.org").len() == 2
+
+    let none = talk(server(), email, both(start, ["550 no\r\n", "550 no\r\n", "450 later\r\n", "550 no\r\n"]))
+    assert error(none).contains("NobodyAccepted")
+    assert can_retry(none)
+    assert !none.sent.contains("DATA")
+
+    let leaving = talk(server(), email, both(start, ["250 ok\r\n", "421 4.3.2 Shutting down\r\n"]))
+    assert error(leaving).contains("421")
+    assert can_retry(leaving)
+}
+
+test "It knows when an email may have been sent" {
+    let before = YES[0..5].to_vec()
+    let hung_up = talk(server(), hello()?, before)
+    assert hung_up.result == .Err(.Uncertain { problem: "The server hung up" })
+    assert !can_retry(hung_up)
+    assert error(talk(server(), hello()?, both(before, ["what?\r\n"]))).contains("Uncertain")
+
+    let full = talk(server(), hello()?, both(before, ["452 4.2.2 Mailbox full\r\n"]))
+    assert error(full).contains("Refused")
+    assert can_retry(full)
+    assert !can_retry(talk(server(), hello()?, both(before, ["554 5.7.1 Spam\r\n"])))
+
+    // Any earlier, it can't have been.
+    for n in 0..5 {
+        let o = talk(server(), hello()?, YES[0..n])
+        assert o.result == .Err(.NoAnswer { problem: "The server hung up" })
+        assert can_retry(o)
+    }
+}
+
+test "An answer can come in any pieces, and nonsense ends it" {
+    let pieces = talk(server(), hello()?, ["2", "20-hi\r", "\n220 ready\r\n25", "0 hello\n250 ok\r\n250 ok\r\n", "354\r\n250 ok\r\n"])
+    assert error(pieces) == ""
+
+    for bad in [
+        "hello\r\n", "22\r\n", "\r\n", "2x0 ready\r\n", "220_ready\r\n", "120 wait\r\n", "220-one\r\n250 two\r\n",
+        "220 ${"a".repeat(3000)}", "220-more\r\n".repeat(200),
+    ] {
+        let o = talk(server(), hello()?, [bad.clone()])
+        assert o.result == .Err(.NoAnswer { problem: "The server's answer made no sense" })
+        assert lines(o) == ["QUIT", ""]
+    }
+
+    let coloured = talk(server(), hello()?, ["554 \u{1b}[31mno\u{7}\r\n"])
+    assert coloured.result == .Err(.Refused { step: .Greeting, reply: Reply { code: 554, detail: .None, text: "[31mno" } })
+}
+
+test "Nothing in an email can end it early" {
+    let email = hello()?
+    email.text = "a\r.\rMAIL FROM:<x@evil.com>\n.\n..b\r\n.\r\nQUIT\n"
+    let o = talk(server(), email, YES)
+    assert message(o)[5..].to_vec() == ["a", "..", "MAIL FROM:<x@evil.com>", "..", "...b", "..", "QUIT", ""]
+    assert o.sent.ends_with("\r\nQUIT\r\n\r\n.\r\nQUIT\r\n")
+}
+
+test "Any text arrives as it was written, in short lines of ASCII" {
+    let email = hello()?
+    email.from = address("tickets@example.com", "Ama \"Queen\" \\o/")?
+    email.to = [address("kofi@example.org", "Kofí Mensah")?]
+    email.reply_to = [address("help@example.com")?]
+    email.subject = "Ɛyɛ dɛ sɛ yɛahyia wo, na yɛma wo akwaaba 🎉"
+    email.text = "caf\u{e9} = 100%\ttab \nends with a space \n${"x".repeat(80)}\n"
+    let o = talk(server(), email, YES)
+    assert o.sent.contains("From: \"Ama \\\"Queen\\\" \\\\o/\"\r\n <tickets@example.com>\r\n")
+    assert o.sent.contains("To: =?utf-8?B?S29mw60gTWVuc2Fo?=\r\n <kofi@example.org>\r\n")
+    assert o.sent.contains("Reply-To: help@example.com\r\n")
+    assert message(o) == [
+        "Subject: =?utf-8?B?xpB5yZsgZMmbIHPJmyB5yZthaHlpYSB3bywgbmEgecmbbWEgd28g?=",
+        " =?utf-8?B?YWt3YWFiYSDwn46J?=", "MIME-Version: 1.0",
+        "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: quoted-printable", "",
+        "caf=C3=A9 =3D 100%\ttab=20", "ends with a space=20", "${"x".repeat(75)}=", "xxxxx", "",
+    ]
+
+    email.subject = "Your ticket about the printer on the second floor was closed by someone in the support team"
+    assert message(talk(server(), email, YES))[0..2].to_vec() == [
+        "Subject: Your ticket about the printer on the second floor was closed by", " someone in the support team",
+    ]
+}
+
+test "HTML comes after the text it replaces" {
+    let email = hello()?
+    email.html = .Some("<p class=\"a\">Hi Kofi</p>")
+    assert message(talk(server(), email, YES))[2..].to_vec() == [
+        "Content-Type: multipart/alternative;", " boundary=\"${RANDOM}\"", "",
+        "--${RANDOM}", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: quoted-printable", "", "Hi Kofi",
+        "--${RANDOM}", "Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: quoted-printable", "", "<p class=3D\"a\">Hi Kofi</p>",
+        "--${RANDOM}--",
+    ]
+    email.text = ""
+    assert message(talk(server(), email, YES))[2] == "Content-Type: text/html; charset=utf-8"
+}
+
+test "What can't be sent is refused before anyone is connected to" {
+    let nobody = hello()?
+    nobody.to = []
+    let forged = hello()?
+    forged.subject = "Hello\r\nBcc: everyone@example.org"
+    let endless = server()
+    endless.timeout = std.time.seconds(0)
+    for o in [
+        talk(server(), nobody, []), talk(server(), forged, []), talk(endless, hello()?, []),
+        talk(server(.Tls, .Some(Login { user: "ama\0root", password: "s3cret" })), hello()?, []),
+        talk(server(.Tls, .Some(Login { user: "ama", password: "a".repeat(400) })), hello()?, []),
+    ] {
+        assert error(o).contains("Invalid")
+        assert !error(o).contains("s3cret")
+        assert o.sent == ""
+    }
+}
+
+test "Only one plain address is an address" {
+    for good in ["a@b.co", "first.last+tag@mail.example.com", "o'neil@xn--strae-oqa.de", "root@localhost"] { assert address(good)?.email() == good }
+    for bad in [
+        "", "@", "kofi", "kofi@", "@example.com", "em@il@example.com", "a..b@example.com", ".a@example.com", "a.@example.com",
+        "Kofi <kofi@example.com>", "<a@evil.com> <@company.com", "a@evil.com,b@example.com", "kofi@example.com ", "kofi @example.com",
+        "\"a@evil.com> ORCPT=x\"@example.com", "kofi@example.com\r\nRCPT TO:<b@evil.com>", "kofi@example.com\0", "a@evil.com\u{a0}@company.com",
+        "a@good.com\u{ff20}evil.com", "kofi@stra\u{df}e.de", "=?utf-8?q?a?=@@example.com", "a(b)@example.com", "a@[127.0.0.1]",
+        "a@-example.com", "a@example-.com", "a@example..com", "a@example.com.", "${"a".repeat(65)}@example.com", "a@${"b".repeat(64)}.com",
+    ] {
+        assert (address(bad) ?? address("refused@example.com")?).email() == "refused@example.com"
+    }
+    assert (address("kofi@example.com", "Kofi\r\nBcc: b@evil.com") ?? address("refused@example.com")?).email() == "refused@example.com"
+}
+
+test "`InMemory` keeps what a server would have got" {
+    provide { InMemory, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        let receipt = Mail.send(hello()?)?
+        assert receipt.refused == []
+        let sent = Outbox.sent()
+        assert sent.len() == 1
+        assert sent[0].from == "tickets@example.com" && sent[0].to == ["kofi@example.org"]
+        assert sent[0].message.contains("Message-ID: ${receipt.id}\r\n") && sent[0].message.ends_with("\r\n\r\nHi Kofi\r\n")
+
+        let nobody = hello()?
+        nobody.to = []
+        let refused = try Mail.send(nobody)
+        assert refused is .Err(.Invalid { .. }) && Outbox.sent().len() == 1
+    }
+}

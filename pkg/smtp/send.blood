@@ -1,0 +1,52 @@
+namespace smtp
+
+/// What sending takes: the network, and the time and random numbers for TLS and the email's headers.
+pub bundle Network = {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+}
+
+/// Sends one email over a new connection.
+pub fn send(server: Server, email: Email) -> Receipt needs { Network } fails { Error } {
+    smtp.internal.check_server(server)?
+    let letter = smtp.internal.letter(email)?
+    let deadline = std.sys.Clock.now() + server.timeout.ns.to_u64()
+    provide { smtp.internal.Socket(server, deadline) } { smtp.internal.deliver(server, letter)? }
+}
+
+/// Sends email, for code that shouldn't know which server does.
+pub service Mail {
+    fn send(email: Email) -> Receipt fails { Error }
+}
+
+/// Sends through `server`, as [[send]] does.
+pub layer Live(server: Server): Mail needs { Network } {
+    fn send(email: Email) -> Receipt fails { Error } { smtp.send(server, email)? }
+}
+
+/// The emails that [[InMemory]] was given.
+pub service Outbox {
+    fn sent() -> Vec<Sent>
+}
+
+@derive(Eq, Show)
+pub struct Sent {
+    pub from: str,
+    /// Everyone it went to, `bcc` as well.
+    pub to: Vec<str>,
+    /// All of it, headers first, as a server would have got it.
+    pub message: str,
+}
+
+/// Keeps emails and sends none, for tests. An email that couldn't be sent for real fails here too.
+pub layer InMemory: Mail, Outbox needs { std.sys.Clock, std.sys.Random } {
+    let kept: std.sync.Mutex<Vec<Sent>> = std.sync.Mutex.new<Vec<Sent>>([]);
+
+    fn send(email: Email) -> Receipt fails { Error } {
+        let letter = smtp.internal.letter(email)?
+        let sent = Sent { from: letter.from.email(), to: letter.to.clone(), message: letter.text.clone() }
+        kept.with { mut all => all.push(sent.clone()) }
+        Receipt { id: letter.id.clone(), reply: Reply { code: 250, detail: .None, text: "Kept" }, refused: [] }
+    }
+
+    fn sent() -> Vec<Sent> { kept.with { mut all => all.clone() } }
+}

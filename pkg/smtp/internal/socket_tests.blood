@@ -1,0 +1,158 @@
+/// Sends to a small server on this machine, over real sockets and TLS.
+namespace smtp.internal
+
+/// For `mail.test`, signed by `ROOT`, until 2126. They are only used here.
+priv const LEAF: str = "-----BEGIN CERTIFICATE-----\nMIIBNjCB6aADAgECAhRq2Pg1IqFNCJWUwxQxJCQxsGsR8zAFBgMrZXAwFDESMBAG\nA1UEAwwJVGVzdCByb290MCAXDTI2MTIyNzA5NDk0OFoYDzIxMjYxMjAzMDk0OTQ4\nWjAUMRIwEAYDVQQDDAltYWlsLnRlc3QwKjAFBgMrZXADIQBcZW8dhWDw0joFNxnm\nVy4To5hV7+vz2bPrlsWpcnCVZKNLMEkwFAYDVR0RBA0wC4IJbWFpbC50ZXN0MAwG\nA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMB\nMAUGAytlcANBACDuejmz0g7G/Km+83WqZBnvdSdVw507lgS/0HS8czu2vtec4uwP\npGkXVwhEibS9689aaaPCFUFn6SMPmOWwnAw=\n-----END CERTIFICATE-----"
+priv const KEY: str = "7a35d24c4e40dc16dbb90c4f21386fba9dbee60419cbefac5a21c0eb6152259d"
+priv const ROOT: str = "-----BEGIN CERTIFICATE-----\nMIIBLTCB4KADAgECAhQah9eM/nXhOOufMYKMHXCBdn/qTjAFBgMrZXAwFDESMBAG\nA1UEAwwJVGVzdCByb290MCAXDTI2MTIyNzA5NDk0OFoYDzIxMjYxMjAzMDk0OTQ4\nWjAUMRIwEAYDVQQDDAlUZXN0IHJvb3QwKjAFBgMrZXADIQCynJrhZ3NwRbNEo0zs\nAoGXWelD1PxRcJUPhvts+OVLeqNCMEAwHQYDVR0OBBYEFGzDw3XJD7xUFJEreQaZ\nBIfxRckHMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgIEMAUGAytlcANB\nAPZW2ieIM00VvXu8isIm8FvwZTAAj+F5QZk1WYxcPUmlafsG6ddIWs5XG+mHXrnO\npLAoJZAp8e/GpA0ANVzySAA=\n-----END CERTIFICATE-----"
+
+priv struct Broke { problem: str }
+
+/// Takes one email and gives back everything it was sent.
+priv fn serve(listener: std.os.Fd, security: smtp.Security) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Broke } {
+    try { take(listener, security)? } catch { _ => fail Broke { problem: "The test's server failed" } }
+}
+
+priv fn take(listener: std.os.Fd, security: smtp.Security) -> str
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+fails { std.sys.IoError, tls.ServerConfigError, Lost, smtp.Error } {
+    let deadline = std.sys.Clock.now() + 10_000_000_000
+    let link: Link = .Plain(std.sys.Net.accept_nonblocking(listener)?)
+    defer close(move link)
+    let heard = std.bytes.Bytes.new()
+    if security is .Tls { encrypt(mut link, deadline)? }
+    say(mut link, "220 ready\r\n", deadline)?
+    if security is .StartTls {
+        hear(mut link, mut heard, "\r\n", deadline)?
+        say(mut link, "250-hello\r\n250 STARTTLS\r\n", deadline)?
+        hear(mut link, mut heard, "\r\n", deadline)?
+        say(mut link, "220 go on\r\n", deadline)?
+        encrypt(mut link, deadline)?
+    }
+    for answer in ["250-hello\r\n250 AUTH PLAIN\r\n", "235 ok\r\n", "250 ok\r\n", "250 ok\r\n", "354 go on\r\n"] {
+        hear(mut link, mut heard, "\r\n", deadline)?
+        say(mut link, answer, deadline)?
+    }
+    // So that the sender fills every buffer in between, and has to wait.
+    std.time.sleep(std.time.millis(50))
+    hear(mut link, mut heard, "\r\n.\r\n", deadline)?
+    say(mut link, "250 queued\r\n", deadline)?
+    hear(mut link, mut heard, "QUIT\r\n", deadline)?
+    heard.into_str_lossy()
+}
+
+priv fn encrypt(mut link: Link, deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { tls.ServerConfigError, smtp.Error } {
+    let secret = std.text.from_hex(KEY) ?? []
+    let server = tls.TlsServer.from_config(tls.ServerConfig {
+        identities: [tls.ServerIdentity { chain: tls.cfg_chain_pem(LEAF)?, key: tls.ServerKey.ed25519(tls.array32(secret.view_of())), names: ["mail.test"] }],
+        fallback: .Some(0),
+    })?
+    defer server.close()
+    match std.mem.replace(mut link, .Gone) {
+        .Plain(fd) => { close(std.mem.replace(mut link, .Tls(finish(tls.io.Handshake.server_manual(server, move fd, [7; 32]), deadline)?))) }
+        other => close(other),
+    }
+}
+
+priv fn say(mut link: Link, text: str, deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lost } {
+    write_all(mut link, text, deadline)?
+}
+
+priv fn hear(mut link: Link, mut heard: std.bytes.Bytes, end: str, deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lost } {
+    let before = heard.len()
+    while heard.len() == before || !heard.view_of().ends_with(end) { read_more(mut link, mut heard, deadline)? }
+}
+
+/// The real network, except that names are looked up in a list.
+priv bundle Local = {
+    std.sys.Net.Live, std.sys.Dns.Memory, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.tasks.PoolTasks,
+}
+
+priv fn big() -> smtp.Email fails { smtp.BadAddress } {
+    let line = "The printer on the second floor is out of paper again.\n"
+    smtp.Email { from: smtp.address("tickets@example.com")?, to: [smtp.address("kofi@example.org")?], subject: "Hello", text: line.repeat(60_000) }
+}
+
+priv fn at(port: u16, security: smtp.Security = smtp.Security.StartTls, host: str = "mail.test", timeout: std.time.Duration = std.time.Duration { ns: 10_000_000_000 }) -> smtp.Server {
+    smtp.Server {
+        host: host.clone(), port: .Some(port), security, timeout, trusted: .Some(ROOT.clone()),
+        login: .Some(smtp.Login { user: "ama", password: "s3cret" }),
+    }
+}
+
+test "A big email arrives whole, over TLS from either start" {
+    provide { Local } {
+        // Nothing listens on the first, so the second is tried.
+        std.sys.DnsTable.set("mail.test", ["::1", "127.0.0.1"])
+        let email = big()?
+        for security in [smtp.Security.StartTls, smtp.Security.Tls] {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            defer std.sys.Net.close_quiet(move listener)
+            let port = std.sys.Net.local_port(listener)?
+            scope {
+                let heard = fork { serve(listener, security)? }
+                let result = try smtp.send(at(port, security), email)
+                let sent = heard.join()?
+                let .Ok(receipt) = result else { fail Broke { problem: "It wasn't sent" } }
+                assert receipt.reply.text == "queued"
+                let body = std.text.split(sent, "quoted-printable\r\n\r\n")[1]
+                assert body == "${email.text.replace("\n", "\r\n")}\r\n.\r\nQUIT\r\n"
+            }
+        }
+    }
+}
+
+/// What sending a small email to `server` fails with, and how many milliseconds that took.
+priv fn failure(server: smtp.Server) -> (smtp.Error, u64) needs { smtp.Network } fails { Broke, smtp.BadAddress } {
+    let email = big()?
+    email.text = "Hi"
+    let start = std.time.Timer.start()
+    let result = try smtp.send(server, email)
+    let .Err(e) = result else { fail Broke { problem: "It was sent" } }
+    (e, start.elapsed_ms())
+}
+
+test "It sends nothing to a server with someone else's certificate" {
+    provide { Local } {
+        std.sys.DnsTable.set("other.test", ["127.0.0.1"])
+        std.sys.DnsTable.set("mail.test", ["127.0.0.1"])
+        let email = big()?
+        let untrusting = at(0, .Tls)
+        untrusting.trusted = .None
+        for server in [at(0, .Tls, "other.test"), at(0, .StartTls, "other.test"), untrusting] {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            defer std.sys.Net.close_quiet(move listener)
+            let to = server.clone()
+            to.port = .Some(std.sys.Net.local_port(listener)?)
+            scope {
+                let heard = fork { serve(listener, to.security)? }
+                let result = try smtp.send(to, email)
+                assert heard.join() is .Err(_)
+                let .Err(.NotSecure { problem }) = result else { fail Broke { problem: "It wasn't refused" } }
+                assert problem.contains("certificate isn't trusted")
+            }
+        }
+    }
+}
+
+test "A server that isn't there or says nothing is given up on in time" {
+    provide { Local } {
+        std.sys.DnsTable.set("mail.test", ["127.0.0.1"])
+        let port: u16 = 0
+        for security in [smtp.Security.StartTls, smtp.Security.Tls] {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            defer std.sys.Net.close_quiet(move listener)
+            port = std.sys.Net.local_port(listener)?
+            let (silent, took) = failure(at(port, security, "mail.test", std.time.millis(200)))?
+            assert silent == .NoAnswer { problem: "The server took too long" }
+            assert took >= 200 && took < 2000
+        }
+
+        let (closed, _) = failure(at(port))?
+        assert "${closed}".contains("NoAnswer") && "${closed}".contains("Can't connect to 127.0.0.1:${port}")
+        let (unknown, _) = failure(at(port, .Tls, "nowhere.test"))?
+        assert unknown == .NoAnswer { problem: "There is no server called nowhere.test" }
+        let (bad, _) = failure(at(port, .Tls, "not a host"))?
+        assert bad == .Invalid { problem: "The host isn't a valid name" }
+    }
+}

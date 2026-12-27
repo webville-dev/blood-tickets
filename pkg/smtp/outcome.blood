@@ -1,0 +1,57 @@
+namespace smtp
+
+/// The server has the email now. It can still fail to arrive: the server then writes to `from`.
+@derive(Eq, Show)
+pub struct Receipt {
+    /// The email's `Message-ID`, to find it by in the server's log.
+    pub id: str,
+    pub reply: Reply,
+    /// Who the server wouldn't take it for. Everyone else gets it.
+    pub refused: Vec<Refusal>,
+}
+
+@derive(Eq, Show)
+pub struct Refusal { pub email: str, pub reply: Reply }
+
+/// What the server said.
+@derive(Eq, Show)
+pub struct Reply {
+    /// 4xx for something that may pass, 5xx for something that won't.
+    pub code: u16,
+    /// Such as `5.1.1`, if it gave one: there is no such mailbox.
+    pub detail: Option<str>,
+    pub text: str,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step { Greeting, Hello, StartTls, Login, From, To, Body }
+
+@derive(Eq, Show)
+pub enum Error {
+    /// The email or the server's settings are wrong. Nothing was sent.
+    Invalid { problem: str },
+    /// The server couldn't be reached, hung up, took too long, or made no sense. Nothing was sent.
+    NoAnswer { problem: str },
+    /// There is no safe way to talk to it: it doesn't offer TLS, or its certificate isn't right.
+    /// Nothing private was sent.
+    NotSecure { problem: str },
+    /// The server said no. Nothing was sent.
+    Refused { step: Step, reply: Reply },
+    /// It said no for everyone the email is to. Nothing was sent.
+    NobodyAccepted { refused: Vec<Refusal> },
+    /// The whole email was sent, but the server never said whether it took it. Sending it again may
+    /// make it arrive twice.
+    Uncertain { problem: str },
+}
+
+/// Whether sending the same email again later can work, without it ever arriving twice.
+pub fn Error.can_retry(e: Error) -> bool {
+    match e {
+        .NoAnswer { .. } => true,
+        .Refused { reply, .. } => reply.is_temporary(),
+        .NobodyAccepted { refused } => refused.any({ r => r.reply.is_temporary() }),
+        .Invalid { .. } | .NotSecure { .. } | .Uncertain { .. } => false,
+    }
+}
+
+pub fn Reply.is_temporary(r: Reply) -> bool { r.code / 100 == 4 }

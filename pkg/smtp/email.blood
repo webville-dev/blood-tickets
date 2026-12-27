@@ -1,0 +1,45 @@
+/// Sends email through an SMTP server.
+namespace smtp
+
+pub struct Email {
+    pub from: Address,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address> = [],
+    /// They get it too, but nobody can see that.
+    pub bcc: Vec<Address> = [],
+    /// Who answers go to, when that isn't `from`.
+    pub reply_to: Vec<Address> = [],
+    pub subject: str,
+    pub text: str,
+    /// Shown in place of `text` by anything that can. Leave `text` empty to send only this.
+    pub html: Option<str> = .None,
+}
+
+pub struct Server {
+    pub host: str,
+    pub security: Security = Security.StartTls,
+    /// Without one, the usual port for that `security`.
+    pub port: Option<u16> = .None,
+    pub login: Option<Login> = .None,
+    /// How long one email may take in all, from finding the server to its last answer.
+    pub timeout: std.time.Duration = std.time.seconds(60),
+    /// Certificates to trust in place of the system's, as PEM, for a server that signs its own.
+    pub trusted: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Security {
+    /// It starts as plain text and switches to TLS before anything private. Port 587. A server that
+    /// doesn't offer to switch gets nothing.
+    StartTls,
+    /// TLS from the first byte. Port 465.
+    Tls,
+    /// Anyone between here and the server can read everything. Port 25. It won't log in, unless the
+    /// server is on this machine.
+    Unencrypted,
+}
+
+/// It has no `Show`, so it can't end up in a log.
+pub struct Login { pub user: str, pub password: str }
+
+pub fn Server.usual_port(s: Server) -> u16 { s.port ?? (match s.security { .StartTls => 587, .Tls => 465, .Unencrypted => 25 }) }

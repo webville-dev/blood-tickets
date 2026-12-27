@@ -1,0 +1,142 @@
+/// Turns an email into the text that is sent. All of it is ASCII in short lines, which every server
+/// takes, so nothing depends on what this one can do.
+namespace smtp.internal
+
+/// An email that is ready to send.
+pub struct Letter {
+    pub id: str,
+    pub from: smtp.Address,
+    /// Everyone it goes to, once each.
+    pub to: Vec<str>,
+    pub text: str,
+}
+
+pub fn letter(e: smtp.Email) -> Letter needs { std.sys.Clock, std.sys.Random } fails { smtp.Error } {
+    let to: Vec<str> = []
+    for list in [e.to.clone(), e.cc.clone(), e.bcc.clone()] {
+        for a in list { if !to.contains(a.email()) { to.push(a.email()) } }
+    }
+    if to.len() == 0 { fail .Invalid { problem: "The email isn't to anyone" } }
+    if has_control(e.subject) { fail .Invalid { problem: "A subject can't have line breaks or control characters" } }
+
+    let id = "<${random()?}@${e.from.domain()}>"
+    let text = "Date: ${date()}\r\nMessage-ID: ${id}\r\nFrom: ${people([e.from.clone()])}\r\n"
+    // Not `bcc`: everyone would see it.
+    for (name, list) in [("To", e.to.clone()), ("Cc", e.cc.clone()), ("Reply-To", e.reply_to.clone())] {
+        if list.len() > 0 { text.push("${name}: ${people(list)}\r\n") }
+    }
+    text.push("Subject: ${words(e.subject, 9)}\r\nMIME-Version: 1.0\r\n")
+    let plain = part("plain", e.text)
+    if e.html is .Some(html) {
+        if e.text == "" {
+            text.push(part("html", html))
+        } else {
+            let edge = random()?
+            // The last one that can be shown is, so HTML goes last.
+            text.push("Content-Type: multipart/alternative;\r\n boundary=\"${edge}\"\r\n\r\n")
+            text.push("--${edge}\r\n${plain}--${edge}\r\n${part("html", html)}--${edge}--\r\n")
+        }
+    } else {
+        text.push(plain)
+    }
+    Letter { id, from: e.from.clone(), to, text }
+}
+
+pub fn has_control(text: str) -> bool { std.bytes.of_str(text).any({ b => b < 32 || b == 127 }) }
+
+priv const NO_RANDOM: smtp.Error = smtp.Error.NoAnswer { problem: "This system has no random numbers to give" }
+
+priv fn random() -> str needs { std.sys.Random } fails { smtp.Error } {
+    let bytes = std.sys.Random.bytes(16) ?? fail NO_RANDOM
+    std.enc.hex_str(bytes.view_of())
+}
+
+/// `Sun, 27 Dec 2026 09:16:30 +0000`
+priv fn date() -> str needs { std.sys.Clock } {
+    std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%a, %d %b %Y %H:%M:%S +0000")
+}
+
+/// One on each line, so that a long list doesn't make a long one.
+priv fn people(list: Vec<smtp.Address>) -> str {
+    let each = [if a.name() == "" { a.email() } else { "${name(a.name())}\r\n <${a.email()}>" } for a in list]
+    std.text.join(each, ",\r\n ")
+}
+
+priv fn name(text: str) -> str {
+    if !is_plain(text) || text.len() > 60 { return encoded(text) }
+    "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}
+
+/// Text in a header whose name takes up `used` characters.
+priv fn words(text: str, used: u64) -> str {
+    if !is_plain(text) || std.text.split(text, " ").any({ w => w.len() > 60 }) { return encoded(text) }
+    let out = ""
+    let line = used
+    let first = true
+    for word in std.text.split(text, " ") {
+        // A line can only be broken before a space that has a word after it.
+        if !first && word != "" && line + word.len() > 75 {
+            out.push("\r\n")
+            line = 0
+        }
+        if !first { out.push(" ") }
+        out.push(word)
+        line += word.len() + 1
+        first = false
+    }
+    out
+}
+
+/// Whether it can stand in a header as it is. `=?` would be read as the start of [[encoded]] text.
+priv fn is_plain(text: str) -> bool { !std.bytes.of_str(text).any({ b => b > 126 }) && !text.contains("=?") }
+
+/// Any text, in the pieces that a header has them in: `=?utf-8?B?S8O2?=`
+priv fn encoded(text: str) -> str {
+    let pieces: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        // A piece is read on its own, so it can't end inside a character.
+        let end = text.floor_char_boundary(std.num.min<u64>(at + 39, text.len()))
+        let piece: [u8] = text[at..end]
+        pieces.push("=?utf-8?B?${std.enc.base64_str(piece, .Standard)}?=")
+        at = end
+    }
+    std.text.join(pieces, "\r\n ")
+}
+
+priv fn part(kind: str, text: str) -> str {
+    "Content-Type: text/${kind}; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${quoted(text)}\r\n"
+}
+
+/// Quoted-printable: most characters are themselves, the rest are `=C3`, and `=` at the end of a line
+/// joins it to the next.
+priv fn quoted(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.new()
+    let line: u64 = 0
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        i += 1
+        if b == '\r' || b == '\n' {
+            if b == '\r' && i < bytes.len() && bytes[i] == '\n' { i += 1 }
+            out.push_str("\r\n")
+            line = 0
+            continue
+        }
+        // Servers may drop a space at the end of a line.
+        let ends_line = i == bytes.len() || bytes[i] == '\r' || bytes[i] == '\n'
+        let is_itself = b > 32 && b < 127 && b != '=' || (b == ' ' || b == '\t') && !ends_line
+        let width: u64 = if is_itself { 1 } else { 3 }
+        if line + width > 75 {
+            out.push_str("=\r\n")
+            line = 0
+        }
+        if is_itself { out.push_byte(b) } else {
+            out.push_str("=")
+            out.push_hex(b.to_u64(), 2, .Upper)
+        }
+        line += width
+    }
+    out.into_str_lossy()
+}

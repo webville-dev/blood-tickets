@@ -1,0 +1,13 @@
+/// `smtp`: sends an email through an SMTP server, with TLS and a login (`namespace smtp`).
+///
+/// TLS comes from Blood's own `tls`, which is new and hasn't been audited.
+Package {
+    name: "smtp"
+    src: "."
+    caps: [.Clock, .Fs, .Net, .Random]
+    test_caps: [.Scheduler]
+    deps: [
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
