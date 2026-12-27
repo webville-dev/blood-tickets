@@ -74,7 +74,7 @@ impl<T: openapi.Schema + Rules> openapi.Schema for Input<T> {
     fn sample(_depth: u64) -> Input<T> { Input { json: "null" } }
     fn schema(mut b: openapi.Builder) -> str {
         let body = openapi.Schema.schema<T>(mut b)
-        Rules.describe<T>(mut b)
+        Rules.describe<T>(mut b, body)
         let problem = openapi.Schema.schema<Rejection>(mut b)
         b.rejects_with(problem)
         body

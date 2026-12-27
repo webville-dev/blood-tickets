@@ -17,11 +17,17 @@ pub fn generic_name(schema: str, name: str) -> str { "${described(schema)}${name
 /// up with one name.
 pub fn joined(path: str, schema: str) -> str { "${path}<${schema}>" }
 
+priv const LIST: str = "{\"type\":\"array\",\"items\":"
+
+/// What a list or an optional value holds. Anything else is returned as it is.
+pub fn held_by(schema: str) -> str {
+    if starts_with(schema, LIST) { schema[LIST.len()..schema.len() - 1].clone() } else { not_null(schema) }
+}
+
 /// A schema in a word: `Ticket`, `TicketList`, `OptionalTicket` or `String`.
 pub fn described(schema: str) -> str {
-    let list = "{\"type\":\"array\",\"items\":"
-    if starts_with(schema, list) { return "${described(schema[list.len()..schema.len() - 1])}List" }
-    let held = not_null(schema)
+    let held = held_by(schema)
+    if starts_with(schema, LIST) { return "${described(held)}List" }
     if held != schema { return "Optional${described(held)}" }
     let parts = std.text.split(word_after_type(schema), "/")
     pascal(parts[parts.len() - 1])

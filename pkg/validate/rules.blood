@@ -50,8 +50,8 @@ pub trait Rules {
     fn custom(text: str) -> str
     /// Finds what it can in JSON that didn't decode, so one wrong type doesn't hide the rest.
     fn inspect(c: std.json.Cursor, mut p: Problems)
-    /// Puts the rules in the OpenAPI document.
-    fn describe(mut b: openapi.Builder)
+    /// Puts the rules in the OpenAPI document. `schema` is what `openapi.Schema` returned for the type.
+    fn describe(mut b: openapi.Builder, schema: str)
 }
 
 impl<T: Rules> Rules for Option<T> {
@@ -59,7 +59,7 @@ impl<T: Rules> Rules for Option<T> {
     fn together(x: Option<T>, mut p: Problems) { if x is .Some(v) { Rules.together<T>(v, mut p) } }
     fn custom(_text: str) -> str { "" }
     fn inspect(c: std.json.Cursor, mut p: Problems) { Rules.inspect<T>(c, mut p) }
-    fn describe(mut b: openapi.Builder) { Rules.describe<T>(mut b) }
+    fn describe(mut b: openapi.Builder, schema: str) { Rules.describe<T>(mut b, openapi.held_by(schema)) }
 }
 
 impl<T: std.Json + Rules> Rules for Vec<T> {
@@ -72,7 +72,7 @@ impl<T: std.Json + Rules> Rules for Vec<T> {
     fn together(_x: Vec<T>, mut _p: Problems) {}
     fn custom(_text: str) -> str { "" }
     fn inspect(c: std.json.Cursor, mut p: Problems) { validate.internal.inspect_list<T>(c, mut p) }
-    fn describe(mut b: openapi.Builder) { Rules.describe<T>(mut b) }
+    fn describe(mut b: openapi.Builder, schema: str) { Rules.describe<T>(mut b, openapi.held_by(schema)) }
 }
 
 /// Which `validate.internal.Holds` a field's type is.
@@ -123,7 +123,6 @@ pub fn derive_rules(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     if rename_all != "" && rename_all != "camelCase" {
         fail std.meta.Refused { field: "", reason: "validate.Rules only knows `rename_all: \"camelCase\"`; put `name` on each field instead" }
     }
-    let path = info.path.clone()
     let b = std.meta.builder(s)
     let first = std.meta.param(mut b, 0)
     let p = std.meta.param(mut b, 1)
@@ -185,7 +184,7 @@ pub fn derive_rules(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         if std.meta.has_impl(s, ty) {
             check = quote { $check; $check_nested::<$(ty)>($given, $name, mut $p) }
             inspect = quote { $inspect; $read_nested::<$(ty)>($first, $name, $holds, $required, mut $p) }
-            describe = quote { $describe; $describe_nested::<$(ty)>(mut $first) }
+            describe = quote { $describe; $describe_nested::<$(ty)>(mut $first, $p, $field) }
         } else {
             let step = std.meta.push_expr(mut b, std.meta.ExprNode.Let {
                 name: slot, ty: maybe_ty, value: quote { $read::<$(ty)>($first, $name, $holds, $required, mut $p) }, body: on_maybe,
@@ -193,8 +192,8 @@ pub fn derive_rules(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
             inspect = quote { $inspect; $step }
         }
         let keywords = std.text.join(words, ",")
-        describe = quote { $describe; $describe_field(mut $first, $path, $field, $name, $keywords) }
-        if never_null { describe = quote { $describe; $describe_not_null(mut $first, $path, $field) } }
+        describe = quote { $describe; $describe_field(mut $first, $p, $field, $name, $keywords) }
+        if never_null { describe = quote { $describe; $describe_not_null(mut $first, $p, $field) } }
     }
     let together = std.meta.unit(mut b)
     if std.meta.attr_fn(header, "together")? is .Some(rule) { together = quote { $rule($first, mut $p) } }
@@ -203,6 +202,6 @@ pub fn derive_rules(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         std.meta.ImplFn { name: "together", overflow: .Default, body: together },
         std.meta.ImplFn { name: "custom", overflow: .Default, body: std.meta.str_lit(mut b, "") },
         std.meta.ImplFn { name: "inspect", overflow: .Default, body: quote { if $is_object($first) { $inspect } } },
-        std.meta.ImplFn { name: "describe", overflow: .Default, body: quote { if $begin_rules(mut $first, $path) { $describe } } },
+        std.meta.ImplFn { name: "describe", overflow: .Default, body: quote { if $begin_rules(mut $first, $p) { $describe } } },
     ])
 }

@@ -17,7 +17,14 @@ pub fn begin(mut b: openapi.Builder, name: str, path: str, doc: str) -> bool {
     true
 }
 
-pub fn reference(name: str) -> str { "{\"$$ref\":\"#/components/schemas/${name}\"}" }
+pub fn reference(name: str) -> str { "${REFERENCE}${name}\"}" }
+
+/// The name in a [[reference]], or `None` for any other schema.
+pub fn referred(schema: str) -> Option<str> {
+    if schema.starts_with(REFERENCE) { .Some(schema[REFERENCE.len()..schema.len() - 2].clone()) } else { .None }
+}
+
+priv const REFERENCE: str = "{\"$$ref\":\"#/components/schemas/"
 
 /// `keywords` is what the field adds to its type's schema: a refined type's rule, or a format.
 pub fn property(mut b: openapi.Builder, name: str, schema: str, doc: str, required: bool, keywords: str) {
@@ -109,8 +116,7 @@ priv fn name_in_json(mut b: openapi.Builder, path: str, mut p: Property, written
 /// What JSON holds where `schema` is, or `None` for a type that is still being read.
 priv fn kind_of(b: openapi.Builder, schema: str) -> Option<std.json.Kind> {
     let bare = not_null(schema)
-    let name = described(bare)
-    if bare == reference(name) {
+    if referred(bare) is .Some(name) {
         for c in b.components {
             if c.name != name { continue }
             if c.values.len() > 0 { return .Some(.Str) }

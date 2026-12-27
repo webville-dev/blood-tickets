@@ -1,17 +1,17 @@
 namespace validate.internal
 
-pub fn begin_rules(mut b: openapi.Builder, path: str) -> bool { b.begin_rules(path) }
+pub fn begin_rules(mut b: openapi.Builder, schema: str) -> bool { b.begin_rules(schema) }
 
 /// `name` is what the rules call the field, which has to be its name in JSON.
-pub fn describe_field(mut b: openapi.Builder, path: str, field: str, name: str, keywords: str) {
-    let .Some(wire) = b.wire_name(path, field) else { return }
+pub fn describe_field(mut b: openapi.Builder, schema: str, field: str, name: str, keywords: str) {
+    let .Some(wire) = b.wire_name(schema, field) else { return }
     if wire != name {
-        b.report("validate calls `${path}.${field}` `${name}`, but it is `${wire}` in JSON; set `name` or `rename_all` in its `@validate.Rules`")
+        b.report("validate calls `${b.type_name(schema)}.${field}` `${name}`, but it is `${wire}` in JSON; set `name` or `rename_all` in its `@validate.Rules`")
     }
-    if keywords != "" { b.constrain(path, field, keywords) }
+    if keywords != "" { b.constrain(schema, field, keywords) }
 }
 
-pub fn describe_not_null(mut b: openapi.Builder, path: str, field: str) { b.never_null(path, field) }
+pub fn describe_not_null(mut b: openapi.Builder, schema: str, field: str) { b.never_null(schema, field) }
 
 /// `leaves_on` is `leavesOn`.
 pub fn camel_case(name: str) -> str {
@@ -29,4 +29,6 @@ pub fn camel_case(name: str) -> str {
     std.text.from_utf8(out) ?? name.clone()
 }
 
-pub fn describe_nested<T: validate.Rules>(mut b: openapi.Builder) { validate.Rules.describe<T>(mut b) }
+pub fn describe_nested<T: validate.Rules>(mut b: openapi.Builder, schema: str, field: str) {
+    if b.field_schema(schema, field) is .Some(held) { validate.Rules.describe<T>(mut b, held) }
+}

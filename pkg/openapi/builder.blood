@@ -17,47 +17,59 @@ pub struct Builder {
     pub problem: Option<str> = .None,
 }
 
-/// Whether a type is in the document and has no rules on it yet. `path` is its full name. Ask
-/// before [[Builder.constrain]], so a type used twice, or inside itself, gets its rules once.
-pub fn Builder.begin_rules(mut b: Builder, path: str) -> bool {
-    for c in mut b.components {
-        if c.path == path && !c.has_rules {
-            c.has_rules = true
-            return true
-        }
-    }
-    false
+/// Where a type is among the components. `schema` is the reference that [[Schema]] returned for it.
+priv fn Builder.find(b: Builder, schema: str) -> Option<u64> {
+    let name = openapi.internal.referred(schema) ?? return .None
+    b.components.find_index({ c => c.name == name })
+}
+
+/// Whether a type is in the document and has no rules on it yet. `schema` is what [[Schema]] returned
+/// for it. Ask before [[Builder.constrain]], so a type used twice, or inside itself, gets its rules once.
+pub fn Builder.begin_rules(mut b: Builder, schema: str) -> bool {
+    let .Some(i) = b.find(schema) else { return false }
+    if b.components[i].has_rules { return false }
+    b.components[i].has_rules = true
+    true
 }
 
 /// Adds JSON Schema keywords (`"minLength":3`) to one field of a type. `field` is its name in
 /// Blood. This is how a validation package puts its rules in the document.
-pub fn Builder.constrain(mut b: Builder, path: str, field: str, keywords: str) {
-    for c in mut b.components {
-        if c.path != path { continue }
-        for p in mut c.properties {
-            if p.name != field { continue }
-            // A refined type may have put its own rule there.
-            if p.keywords != "" { p.keywords.push(",") }
-            p.keywords.push(keywords)
-        }
+pub fn Builder.constrain(mut b: Builder, schema: str, field: str, keywords: str) {
+    let .Some(i) = b.find(schema) else { return }
+    for p in mut b.components[i].properties {
+        if p.name != field { continue }
+        // A refined type may have put its own rule there.
+        if p.keywords != "" { p.keywords.push(",") }
+        p.keywords.push(keywords)
     }
 }
 
 /// Says that one field of a type can be left out but never `null`.
-pub fn Builder.never_null(mut b: Builder, path: str, field: str) {
-    for c in mut b.components {
-        if c.path == path { for p in mut c.properties { if p.name == field { p.schema = openapi.internal.not_null(p.schema) } } }
-    }
+pub fn Builder.never_null(mut b: Builder, schema: str, field: str) {
+    let .Some(i) = b.find(schema) else { return }
+    for p in mut b.components[i].properties { if p.name == field { p.schema = openapi.internal.not_null(p.schema) } }
 }
+
+/// The schema of one field of a type, to describe the rules of what it holds.
+pub fn Builder.field_schema(b: Builder, schema: str, field: str) -> Option<str> {
+    let i = b.find(schema) ?? return .None
+    for p in b.components[i].properties { if p.name == field { return .Some(p.schema.clone()) } }
+    .None
+}
+
+/// What an optional value or a list holds: the schema of `T` from that of `Option<T>` or `Vec<T>`.
+pub fn held_by(schema: str) -> str { openapi.internal.held_by(schema) }
+
+/// The full name of a type in Blood, for a [[Builder.report]].
+pub fn Builder.type_name(b: Builder, schema: str) -> str { if b.find(schema) is .Some(i) { b.components[i].path.clone() } else { "" } }
 
 /// Every permission a route asks for, so a test can check that they exist.
 pub fn Builder.permissions(b: Builder) -> Vec<str> { [o.permission.clone() for o in b.operations if o.permission != ""] }
 
 /// What a field of a type is called in JSON, or `None` when it isn't in the document.
-pub fn Builder.wire_name(b: Builder, path: str, field: str) -> Option<str> {
-    for c in b.components {
-        if c.path == path { for p in c.properties { if p.name == field { return .Some(p.wire.clone()) } } }
-    }
+pub fn Builder.wire_name(b: Builder, schema: str, field: str) -> Option<str> {
+    let i = b.find(schema) ?? return .None
+    for p in b.components[i].properties { if p.name == field { return .Some(p.wire.clone()) } }
     .None
 }
 
