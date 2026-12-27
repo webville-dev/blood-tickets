@@ -16,6 +16,7 @@ pub fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 3, name: "teams and projects", up: PROJECTS },
         sql.Migration { version: 4, name: "tickets", up: TICKETS },
         sql.Migration { version: 5, name: "ticket versions", up: TICKET_VERSIONS },
+        sql.Migration { version: 6, name: "idempotency keys", up: IDEMPOTENCY_KEYS },
     ]
 }
 
@@ -168,4 +169,21 @@ create index comments_ticket on comments (ticket_id);
 priv const TICKET_VERSIONS: str = """
 alter table tickets add column version integer not null default 0;
 update tickets set version = (select coalesce(max(id), 0) from ticket_events);
+"""
+
+/// The answers to requests sent with an `Idempotency-Key`, to give again when one is repeated.
+/// `request` is a hash of what was asked. `body` is null when the answer had none.
+priv const IDEMPOTENCY_KEYS: str = """
+create table idempotency_keys (
+    user_id integer not null references users (id) on delete cascade,
+    key text not null,
+    request text not null,
+    status integer not null,
+    content_type text not null,
+    headers text not null,
+    body blob,
+    expires_at text not null,
+    primary key (user_id, key)
+) strict;
+create index idempotency_keys_expires on idempotency_keys (expires_at);
 """

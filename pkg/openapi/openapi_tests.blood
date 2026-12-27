@@ -98,8 +98,10 @@ priv layer Live: Api {
 priv fn spec() -> str fails { openapi.Mistake } { openapi.document(openapi.Info { title: "Shop", version: "1", bearer: true }, Api.Http.contract(), Api.description())? }
 
 /// The JSON under a path of keys.
-priv fn at(path: Vec<str>) -> str fails { std.json.Bad, openapi.Mistake } {
-    let json = spec()?
+priv fn at(path: Vec<str>) -> str fails { std.json.Bad, openapi.Mistake } { within(spec()?, path)? }
+
+priv fn within(document: str, path: Vec<str>) -> str fails { std.json.Bad } {
+    let json = document.clone()
     for key in path {
         let inner = std.text.from_utf8(std.json.Cursor.new(json).field(key)?.raw()?.to_vec()) ?? ""
         json = inner
@@ -153,6 +155,17 @@ test "a route says which permission it needs and what its errors mean" {
     assert at(["paths", "/events", "get", "security"])? == "[{\"bearer\":[\"events.read\"]}]"
     assert at(["paths", "/events", "get", "responses", "403", "description"])? == "\"Needs the `events.read` permission.\""
     assert at(["paths", "/products/{product}/orders", "post", "responses", "409", "description"])? == "\"Nothing is left.\""
+}
+
+test "an Idempotency-Key is described on each POST that needs a login, when the app takes one" {
+    let key = "\"name\":\"Idempotency-Key\",\"in\":\"header\""
+    assert !spec()?.contains(key)
+    let info = openapi.Info { title: "Shop", version: "1", bearer: true, idempotency_key: true }
+    let taking = openapi.document(info, Api.Http.contract(), Api.description())?
+    // The shop has one such route.
+    assert std.text.split(taking, key).len() == 2
+    let order = within(taking, ["paths", "/products/{product}/orders", "post"])?
+    assert order.contains(key) && order.contains("already sent with another request") && order.contains("\"400\"")
 }
 
 test "a hidden route works, but neither it nor its types are described" {

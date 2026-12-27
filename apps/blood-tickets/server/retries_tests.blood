@@ -1,0 +1,80 @@
+namespace blood_tickets.server
+
+priv const TICKETS: str = "/api/orgs/1/projects/1/tickets"
+
+priv fn post(path: str, key: str, body: str = "", user: u64 = 1) -> http.Response needs { http.App } {
+    http.call(.Post, path, "${blood_tickets.as_user(user)}\r\nIdempotency-Key: ${key}", body)
+}
+
+priv fn text(answer: http.Response) -> str { std.text.from_utf8(answer.body.as_bytes().to_vec()) ?? "" }
+
+priv fn tickets() -> u64 needs { blood_tickets.database.Queries } fails { blood_tickets.database.Failed } {
+    blood_tickets.database.value<u64>(sql"select count(*) from tickets")?
+}
+
+test "a request sent twice with one key is done once, and answered the same" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        let before = tickets()?
+        let first = post(TICKETS, "a", "{\"title\":\"Slow search\"}")
+        assert first.status == 201 && first.header("Idempotent-Replayed") == .None
+        let again = post(TICKETS, "a", "{\"title\":\"Slow search\"}")
+        assert again.status == 201 && text(again) == text(first) && again.content_type == first.content_type
+        assert again.header("Idempotent-Replayed") == .Some("true")
+        assert tickets()? == before + 1
+        // Another key is another ticket, and so is somebody else's key.
+        assert post(TICKETS, "b", "{\"title\":\"Slow search\"}").status == 201
+        assert text(post(TICKETS, "a", "{\"title\":\"Slow search\"}", 2)) != text(first)
+        assert tickets()? == before + 3
+        // An answer without a body comes back as well.
+        assert post("/api/auth/email/resend", "c").status == post("/api/auth/email/resend", "c").status
+    }
+}
+
+test "a key is for one request only" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        assert post(TICKETS, "a", "{\"title\":\"Slow search\"}").status == 201
+        let now = tickets()?
+        assert post(TICKETS, "a", "{\"title\":\"Something else\"}").status == 422
+        assert post("/api/orgs/1/projects/2/tickets", "a", "{\"title\":\"Slow search\"}").status == 422
+        assert post(TICKETS, "", "{\"title\":\"Slow search\"}").status == 400
+        assert post(TICKETS, std.text.repeat("k", 256), "{\"title\":\"Slow search\"}").status == 400
+        assert tickets()? == now
+    }
+}
+
+test "a refused request can be put right and sent again with its key" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        assert post(TICKETS, "a", "{\"title\":\"\"}").status == 422
+        assert post(TICKETS, "a", "{\"title\":\"Slow search\"}").status == 201
+    }
+}
+
+test "a key is forgotten after a day" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        // Logins in tests last a day too.
+        let _ = blood_tickets.database.run(sql"update sessions set expires_at = '2999-01-01T00:00:00Z'")?
+        for i in 0..11 { assert post(TICKETS, "old${i}", "{\"title\":\"Slow search\"}").status == 201 }
+        let first = post(TICKETS, "a", "{\"title\":\"Slow search\"}")
+        std.sys.Clock.Test.advance(std.time.seconds(23 * blood_tickets.clock.HOUR))
+        assert text(post(TICKETS, "a", "{\"title\":\"Slow search\"}")) == text(first)
+        std.sys.Clock.Test.advance(std.time.seconds(2 * blood_tickets.clock.HOUR))
+        assert post(TICKETS, "a", "{\"title\":\"Something else\"}").status == 201
+        // Ten old ones go each time, so one is left beside the new one, and then none.
+        assert blood_tickets.database.value<u64>(sql"select count(*) from idempotency_keys")? == 2
+        assert post(TICKETS, "b", "{\"title\":\"Slow search\"}").status == 201
+        assert blood_tickets.database.value<u64>(sql"select count(*) from idempotency_keys")? == 2
+    }
+}
+
+test "someone who has left an org can't read an old answer from it" {
+    provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
+        blood_tickets.prepare()?
+        assert post(TICKETS, "a", "{\"title\":\"Slow search\"}", 3).status == 201
+        assert http.call(.Delete, "/api/orgs/1/members/me", blood_tickets.as_user(3)).status == 204
+        assert post(TICKETS, "a", "{\"title\":\"Slow search\"}", 3).status == 404
+    }
+}

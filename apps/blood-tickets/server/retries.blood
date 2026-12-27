@@ -1,0 +1,55 @@
+namespace blood_tickets.server
+
+/// The name a client gives a request, so that sending it again is safe.
+pub struct Retry { priv user: u64, priv key: str, priv request: str }
+
+priv const LONGEST_KEY: u64 = 255
+
+/// The request's `Idempotency-Key`, if it has one that counts: on a POST, from someone logged in.
+/// Repeating any other request changes nothing more, and without a login anyone could read an answer
+/// by guessing its key.
+priv fn retry(req: http.Request, user: u64) -> Option<Retry> fails { http.Answered } {
+    if req.method() != .Post || user == 0 { return .None }
+    let .Some(key) = req.header("Idempotency-Key") else { return .None }
+    if key == "" || key.len() > LONGEST_KEY {
+        fail http.Answered { answer: http.problem(400, "`Idempotency-Key` must have 1 to ${LONGEST_KEY} characters") }
+    }
+    let path = std.enc.hex_32(std.crypto.sha256(req.path()))
+    let body = std.enc.hex_32(std.crypto.sha256(req.body_bytes()))
+    .Some(Retry { user, key, request: blood_tickets.secrets.fingerprint("${path}${body}") })
+}
+
+@derive(sql.Row)
+priv struct Kept { request: str, status: u16, content_type: str, headers: str, body: Option<Vec<u8>> }
+
+/// The answer this request already got, if it was sent before.
+pub fn Retry.answer(r: Retry) -> Option<http.Response> needs { blood_tickets.database.Queries, std.sys.Clock } fails { http.Answered, blood_tickets.database.Failed } {
+    let .Some(kept) = blood_tickets.database.first<Kept>(sql"
+        select request, status, content_type, headers, body from idempotency_keys
+        where user_id = ${r.user} and key = ${r.key} and expires_at > ${blood_tickets.clock.now()}
+    ")? else { return .None }
+    if kept.request != r.request { fail validate.reject("Idempotency-Key", "was already sent with another request") }
+    let body: http.Body = if kept.body is .Some(bytes) { .Bytes(bytes.clone()) } else { .Empty }
+    let answer = http.Response { status: kept.status, content_type: kept.content_type.clone(), headers: kept.headers.clone(), body }
+    .Some(answer.with_header("Idempotent-Replayed", "true"))
+}
+
+@derive(sql.Row)
+priv struct Old { user_id: u64, key: str }
+
+/// Keeps an answer for a day. This has to be in the same transaction as what the request did, so
+/// that neither is ever saved without the other.
+pub fn Retry.keep(r: Retry, answer: http.Response) needs { blood_tickets.database.Queries, std.sys.Clock } fails { blood_tickets.database.Failed } {
+    let body: Option<Vec<u8>> = if answer.body is .Empty { .None } else { .Some(answer.body.as_bytes().to_vec()) }
+    // One by one, because `sql.sqlite` reads the whole table for a `delete` with `<=`: 42 ms for
+    // 50,000 keys. A few each time is enough, since it is more than are added.
+    let old = blood_tickets.database.all<Old>(sql"
+        select user_id, key from idempotency_keys where expires_at <= ${blood_tickets.clock.now()} order by expires_at limit 10
+    ")?
+    for o in old { let _ = blood_tickets.database.run(sql"delete from idempotency_keys where user_id = ${o.user_id} and key = ${o.key}")? }
+    // This key can still have an answer that expired.
+    let _ = blood_tickets.database.run(sql"
+        insert or replace into idempotency_keys (user_id, key, request, status, content_type, headers, body, expires_at)
+        values (${r.user}, ${r.key}, ${r.request}, ${answer.status}, ${answer.content_type}, ${answer.headers}, ${body}, ${blood_tickets.clock.after(blood_tickets.clock.DAY)})
+    ")?
+}

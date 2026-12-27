@@ -73,6 +73,24 @@ A login lasts 30 days. Logging out ends it at once, changing your password ends 
 
 Anyone can leave an org with `DELETE /orgs/{org}/members/me`, unless they are its last owner.
 
+## Sending a request again
+
+When the connection drops before an answer arrives, the client can't tell whether its ticket was created. Give each POST a random `Idempotency-Key`, and sending it again with the same key is safe:
+
+```sh
+curl -X POST localhost:8080/api/orgs/1/projects/1/tickets \
+  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)" -d '{"title":"Slow search"}'
+```
+
+- **The second time**, nothing is done and no email is sent. The answer is the first one again, with `Idempotent-Replayed: true`.
+- **The same key with another path or body** is a mistake in the client, answered with 422.
+- **An error isn't kept**, so a request that was refused can be put right and sent again with its key.
+- **Keys last a day**, and are yours alone: someone else can use the same one.
+
+The answer is saved in the same transaction as what the request did, in `server/retries.blood`, so there is never one without the other. Logins and permissions are checked first, so nobody can read an old answer from an org they have left.
+
+The header does nothing on routes that don't need a login, such as signing up, since their answers could then be read by guessing a key. It does nothing on PUT, PATCH and DELETE either: repeating one changes nothing more, though its answer can differ, such as 404 for something already deleted.
+
 ## Limits
 
 | What | Limit for each account | After that |
@@ -99,13 +117,13 @@ A 429 has a `Retry-After` header with the seconds to wait. The right password or
 
 | Status | When |
 |---|---|
-| 400 | A query value is wrong |
+| 400 | A query value or the `Idempotency-Key` is wrong |
 | 401 | No login, one that ended, or a wrong password |
 | 403 | You're in the org, but your role or this row doesn't let you do this |
 | 404 | It doesn't exist, or it's in an org you aren't in |
 | 409 | It clashes with how things are now: the last owner, an archived project, a team that still has projects, a ticket field someone else just changed |
 | 410 | An emailed link or invitation no longer works |
-| 422 | Something in the body is wrong, field by field. This includes a slug, key or email that is taken |
+| 422 | Something in the body is wrong, field by field. This includes a slug, key or email that is taken, and an `Idempotency-Key` that was sent with another request |
 | 429 | Too many tries: wait for as long as `Retry-After` says |
 | 500, 503 | The database failed, or was busy |
 

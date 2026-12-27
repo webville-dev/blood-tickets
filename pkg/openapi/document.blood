@@ -5,6 +5,9 @@ pub struct Info {
     pub version: str,
     /// Whether routes need `Authorization: Bearer ..` unless they say `public: true`.
     pub bearer: bool = false,
+    /// Whether every POST that needs a login takes an `Idempotency-Key`. The app has to do what that
+    /// promises: answer a repeated request with the answer it got before.
+    pub idempotency_key: bool = false,
 }
 
 /// The OpenAPI 3.1 document, as JSON. Write it once, when the server starts, and keep it:

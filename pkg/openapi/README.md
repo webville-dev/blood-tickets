@@ -90,6 +90,7 @@ Two routes or types with one name are a mistake, never `list_1`.
 | Errors | The function's `fails`. Each error has `@derive(openapi.Error)`, `@openapi.Error(status: 409)`, and a comment saying what it means |
 | Login | `bearer: true`, and `public: true` on routes that don't need it |
 | Permission | `@openapi.operation(permission: "teams.create")`, which also adds a 403. `Api.description().permissions()` lists them all, so a test can check that they exist |
+| `Idempotency-Key` | `idempotency_key: true`, for every POST that needs a login. Answering a repeated request is up to the app |
 
 Checking logins and permissions is up to the app. `openapi.access(Api.Http.contract(), Api.description())` lists what each route says about both, so one check in front of the API can go by it.
 

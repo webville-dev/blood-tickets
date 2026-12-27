@@ -4,6 +4,7 @@ namespace openapi.internal
 
 priv const PROBLEM: str = "{\"$$ref\":\"#/components/schemas/ProblemDetails\"}"
 priv const PROBLEM_COMPONENT: str = "\"ProblemDetails\":{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"status\":{\"type\":\"integer\"},\"detail\":{\"type\":\"string\"},\"instance\":{\"type\":\"string\"}}}"
+priv const IDEMPOTENCY_KEY: str = "{\"name\":\"Idempotency-Key\",\"in\":\"header\",\"description\":\"Makes it safe to send this again when no answer came: use a new random value for each request, and the same one when repeating it.\",\"required\":false,\"schema\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":255}}"
 
 pub fn render(info: openapi.Info, contract: http.ApiContract, b: openapi.Builder) -> str {
     let out = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":${quoted(info.title)},\"version\":${quoted(info.version)}},\"paths\":{"
@@ -20,7 +21,7 @@ pub fn render(info: openapi.Info, contract: http.ApiContract, b: openapi.Builder
             if b.operations[i].hidden || contract.endpoints[i].path != paths[p] { continue }
             if !first { out.push(",") }
             first = false
-            out.push(operation_json(contract.endpoints[i], b.operations[i], info.bearer))
+            out.push(operation_json(contract.endpoints[i], b.operations[i], info))
         }
         out.push("}")
     }
@@ -57,7 +58,8 @@ priv fn schema_of(o: Operation, input: str) -> str {
     "{}"
 }
 
-priv fn operation_json(e: http.EndpointContract, o: Operation, bearer: bool) -> str {
+priv fn operation_json(e: http.EndpointContract, o: Operation, info: openapi.Info) -> str {
+    let bearer = info.bearer
     let method = match e.method {
         .Get => "get", .Post => "post", .Put => "put", .Patch => "patch", .Delete => "delete",
         .Head => "head", .Options => "options", .Trace => "trace", _ => "x-other",
@@ -94,6 +96,11 @@ priv fn operation_json(e: http.EndpointContract, o: Operation, bearer: bool) -> 
         }
         if media != "" { body = ",\"requestBody\":{\"required\":true,\"content\":{\"${media}\":{\"schema\":${schema_of(o, p.name)}}}}" }
     }
+    let repeatable = info.idempotency_key && bearer && e.method == .Post && !e.is_public
+    if repeatable {
+        checks_values = true
+        parameters.push(IDEMPOTENCY_KEY.clone())
+    }
     if parameters.len() > 0 { out.push(",\"parameters\":[${std.text.join(parameters, ",")}]") }
     out.push(body)
 
@@ -108,7 +115,10 @@ priv fn operation_json(e: http.EndpointContract, o: Operation, bearer: bool) -> 
     }
     // `http` doesn't match a route when a path value has the wrong type.
     if in_path { add(mut failures, 404, "") }
-    if body != "" { add(mut failures, 422, "") }
+    if repeatable {
+        let or_body = if body == "" { "" } else { "The body is invalid, or the " }
+        add(mut failures, 422, "${or_body}`Idempotency-Key` was already sent with another request")
+    } else if body != "" { add(mut failures, 422, "") }
     let responses: Vec<str> = [success_json(e, o)]
     for f in failures {
         let status = f.status

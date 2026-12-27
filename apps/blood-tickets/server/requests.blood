@@ -23,7 +23,7 @@ pub layer Logged: http.App needs { http.App, std.Log } {
 }
 
 /// The API behind [[admit]], with each request that changes something in one transaction: when the
-/// answer is an error, nothing it did is kept.
+/// answer is an error, nothing it did is kept. A [[retry]] gets the answer it got before.
 pub layer Guarded: http.App needs { sql.Db, std.Log, std.sys.Clock, std.sys.Random, blood_tickets.mail.Mail, blood_tickets.limits.Limits } fails { openapi.Mistake } {
     let rules: Vec<openapi.Access> = access()?;
     let document: str = blood_tickets.document()?;
@@ -40,16 +40,25 @@ pub layer Guarded: http.App needs { sql.Db, std.Log, std.sys.Clock, std.sys.Rand
         if req.method() == .Get || req.method() == .Head {
             return provide { blood_tickets.users.SignedIn(who.user, who.token_hash), blood_tickets.Live(document), blood_tickets.Api.Http.App } { http.App.handle(mut req) }
         }
+        let again = try { retry(req, who.user)? } catch { http.Answered { answer } => return answer }
         try {
             sql.tx_write({ mut tx =>
-                let answer = provide {
+                provide {
                     sql.InTx(tx.id()), blood_tickets.users.SignedIn(who.user, who.token_hash), blood_tickets.Live(document), blood_tickets.Api.Http.App,
-                } { http.App.handle(mut req) }
-                if answer.status >= 400 { fail Undone { answer } }
-                answer
+                } {
+                    let before: Option<http.Response> = if again is .Some(r) { r.answer()? } else { .None }
+                    before ?? {
+                        let answer = http.App.handle(mut req)
+                        if answer.status >= 400 { fail http.Answered { answer } }
+                        if again is .Some(r) { r.keep(answer)? }
+                        answer
+                    }
+                }
             })?
         } catch {
-            Undone { answer } => answer,
+            http.Answered { answer } => answer,
+            blood_tickets.database.Failed.Busy => http.Response.status_problem(503),
+            blood_tickets.database.Failed.Broken | blood_tickets.database.Failed.NoSuchId => http.Response.status_problem(500),
             e => {
                 std.Log.error("A transaction failed: ${e}")
                 http.Response.status_problem(if e == sql.Error.Busy { 503 } else { 500 })
@@ -57,5 +66,3 @@ pub layer Guarded: http.App needs { sql.Db, std.Log, std.sys.Clock, std.sys.Rand
         }
     }
 }
-
-priv struct Undone { answer: http.Response }
