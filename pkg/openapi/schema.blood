@@ -175,12 +175,13 @@ pub fn derive_schema(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
         _ => fail std.meta.Refused { field: "", reason: "openapi.Schema needs a struct or an enum" },
     }
     let named = std.meta.str_lit(mut b, if generics == 0 { plain_name } else { std.meta.attr_str(header, "name", info.name)? })
+    // Two uses of one generic type are different types.
+    let whole = std.meta.str_lit(mut b, plain_path)
     for i in 0..generics {
         let held = std.meta.push_ty(mut b, std.meta.TyNode.Param { index: (generics - 1 - i).to_u32() })
         named = quote { $generic_name($(s.trait_def).schema::<$(held)>(mut $first), $named) }
+        whole = quote { $joined($whole, $(s.trait_def).schema::<$(held)>(mut $first)) }
     }
-    // Two uses of one generic type are different types.
-    let whole = if generics == 0 { std.meta.str_lit(mut b, plain_path) } else { quote { $joined($plain_path, $name) } }
     let with_path = std.meta.push_expr(mut b, std.meta.ExprNode.Let {
         name: "path", ty: text, value: whole, body: quote { if $begin(mut $first, $name, $path, $about) { $steps }; $reference($name) },
     })

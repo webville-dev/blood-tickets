@@ -179,6 +179,49 @@ service Untold {
     fn a() -> Untagged
 }
 
+@derive(std.Json, openapi.Schema)
+struct Parcel { @std.Json(raw) label: str }
+
+@derive(std.Json, openapi.Schema)
+struct Size { grams: u64 }
+
+@derive(std.Json, openapi.Schema)
+struct Flattened { @std.Json(flatten) size: Size }
+
+@derive(http.Api, openapi.Operations)
+service Raw {
+    @http.get(path: "/a")
+    fn a() -> Parcel
+}
+
+@derive(http.Api, openapi.Operations)
+service Flat {
+    @http.get(path: "/a")
+    fn a() -> Flattened
+}
+
+@derive(http.Api, openapi.Operations)
+service Pages {
+    @http.get(path: "/a")
+    fn a() -> Page<Size>
+    @http.get(path: "/b")
+    fn b() -> Page<Option<Size>>
+    @http.get(path: "/c")
+    fn c() -> Page<Vec<Size>>
+    @http.get(path: "/d")
+    fn d() -> Page<Vec<Option<bool>>>
+}
+
+test "a field that JSON writes another way than its type is a mistake, not a wrong description" {
+    assert openapi.check(Raw.contract(), Raw.description()) == "`openapi.shop.Parcel.label` is described as `String`, but JSON has null there; openapi can't describe `flatten` or `raw` yet"
+    assert openapi.check(Flat.contract(), Flat.description()) == "`openapi.shop.Flattened.size` is described as `ShopSize`, but JSON has a number there; openapi can't describe `flatten` or `raw` yet"
+}
+
+test "each use of a generic type is a type of its own" {
+    assert openapi.check(Pages.contract(), Pages.description()) == ""
+    assert [c.name.clone() for c in Pages.description().components] == ["ShopSize", "ShopSizePage", "OptionalShopSizePage", "ShopSizeListPage", "OptionalBooleanListPage"]
+}
+
 test "an enum that carries data without a tag is a mistake" {
     assert openapi.check(Untold.contract(), Untold.description()) == "`openapi.shop.Untagged` carries data, so it needs `@std.Json(tag: \"type\")` for openapi to describe it"
 }

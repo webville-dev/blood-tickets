@@ -33,32 +33,35 @@ pub fn value(mut b: openapi.Builder, json: str) {
 /// Finishes an object with its last `count` properties. `sample` is a value written by the real
 /// encoder, which is where the JSON names come from.
 pub fn finish_object(mut b: openapi.Builder, path: str, count: u64, sample: str) {
-    let wire = keys(sample)
     let properties = take_pending(mut b, count)
-    if wire.len() != count {
-        b.report("`${path}` has ${count} fields but ${wire.len()} JSON keys; openapi can't describe `flatten` or `transparent` yet")
+    let .Some(written) = members(sample) else {
+        b.report("`${path}` isn't written as a JSON object; openapi can't describe `transparent` yet")
         return
     }
-    for i in 0..count { properties[i].wire = wire[i].clone() }
+    if written.len() != count {
+        b.report("`${path}` has ${count} fields but ${written.len()} JSON keys; openapi can't describe `flatten` yet")
+        return
+    }
+    for i in 0..count { name_in_json(mut b, path, mut properties[i], written[i]) }
     for c in mut b.components { if c.path == path { c.properties = properties.clone() } }
 }
 
 /// One value of an enum that carries data: an object with a tag saying which one it is.
 pub fn variant(mut b: openapi.Builder, path: str, doc: str, count: u64, sample: str) {
-    let wire = keys(sample)
     let properties = take_pending(mut b, count)
-    if wire.len() != count + 1 || sample.contains("\":{") && count == 0 {
+    let written = members(sample) ?? []
+    if written.len() != count + 1 || written[0].kind != .Str {
         b.report("`${path}` carries data, so it needs `@std.Json(tag: \"type\")` for openapi to describe it")
         value(mut b, "{}")
         return
     }
-    let tag = wire[0].clone()
-    let list: Vec<str> = ["\"${tag}\":{\"const\":${tag_value(sample)}}"]
+    let tag = written[0].name.clone()
+    let list: Vec<str> = ["\"${tag}\":{\"const\":${written[0].json}}"]
     let required: Vec<str> = ["\"${tag}\""]
     for i in 0..count {
-        properties[i].wire = wire[i + 1].clone()
+        name_in_json(mut b, path, mut properties[i], written[i + 1])
         list.push(property_json(properties[i]))
-        if properties[i].required { required.push("\"${wire[i + 1]}\"") }
+        if properties[i].required { required.push("\"${properties[i].wire}\"") }
     }
     let about = if doc == "" { "" } else { ",\"description\":${std.json.encode(doc)}" }
     b.pending.push(Property {
@@ -67,8 +70,52 @@ pub fn variant(mut b: openapi.Builder, path: str, doc: str, count: u64, sample: 
     })
 }
 
-/// `"created"` in `{"type":"created",..}`.
-priv fn tag_value(sample: str) -> str { "\"${std.text.split(sample, "\"")[3]}\"" }
+/// One key of a sample, still escaped, and what it holds.
+priv struct Member { name: str, kind: std.json.Kind, json: str }
+
+/// What the encoder wrote, in order, or `None` when that isn't an object.
+priv fn members(sample: str) -> Option<Vec<Member>> {
+    let out: Vec<Member> = []
+    let rest = std.json.Cursor.new(sample)
+    try {
+        while rest.next_field()? is .Some(f) {
+            out.push(Member { name: std.text.from_utf8(f.key_raw.to_vec())?, kind: f.value.kind()?, json: std.text.from_utf8(f.value.raw()?.to_vec())? })
+        }
+        .Some(out)
+    } catch { std.json.Bad { .. } | std.Malformed { .. } => .None }
+}
+
+/// Takes a property's JSON name from the sample, if what is there can be what it is described as.
+priv fn name_in_json(mut b: openapi.Builder, path: str, mut p: Property, written: Member) {
+    p.wire = written.name.clone()
+    let .Some(expected) = kind_of(b, p.schema) else { return }
+    if written.kind == expected { return }
+    // A sample inside a sample has nothing in its optional fields. Anywhere else, `null` is what
+    // `raw` writes for text that isn't JSON.
+    if written.kind == .Null && not_null(p.schema) != p.schema { return }
+    let found = match written.kind {
+        .Null => "null", .Bool => "true or false", .Number => "a number", .Str => "text", .Array => "a list", .Object => "an object",
+    }
+    b.report("`${path}.${p.name}` is described as `${described(p.schema)}`, but JSON has ${found} there; openapi can't describe `flatten` or `raw` yet")
+}
+
+/// What JSON holds where `schema` is, or `None` for a type that is still being read.
+priv fn kind_of(b: openapi.Builder, schema: str) -> Option<std.json.Kind> {
+    let bare = not_null(schema)
+    let name = described(bare)
+    if bare == reference(name) {
+        for c in b.components {
+            if c.name != name { continue }
+            if c.values.len() > 0 { return .Some(.Str) }
+            if c.variants.len() > 0 || c.properties.len() > 0 { return .Some(.Object) }
+        }
+        return .None
+    }
+    match word_after_type(bare) {
+        "boolean" => .Some(.Bool), "integer" | "number" => .Some(.Number), "string" => .Some(.Str),
+        "array" => .Some(.Array), "object" => .Some(.Object), _ => .None,
+    }
+}
 
 pub fn finish_variants(mut b: openapi.Builder, path: str, count: u64) {
     let variants = [p.schema.clone() for p in take_pending(mut b, count)]
@@ -138,33 +185,4 @@ pub fn hide(mut b: openapi.Builder, function: str) {
         id: "", permission: "", function: function.clone(), doc: "", answer: .Any, response: "",
         inputs: [], failures: [], invalid_body: "", hidden: true,
     })
-}
-
-/// Top-level keys of a JSON object, in order, still escaped.
-priv fn keys(json: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let depth: u64 = 0
-    let start: u64 = 0
-    let in_text = false
-    let i: u64 = 0
-    while i < json.len() {
-        let c = json.byte(i)
-        if in_text {
-            if c == '\\' {
-                i += 1
-            } else if c == '"' {
-                in_text = false
-                if depth == 1 && i + 1 < json.len() && json.byte(i + 1) == ':' { out.push(json[start..i].clone()) }
-            }
-        } else if c == '"' {
-            in_text = true
-            start = i + 1
-        } else if c == '{' || c == '[' {
-            depth += 1
-        } else if c == '}' || c == ']' {
-            depth -= 1
-        }
-        i += 1
-    }
-    out
 }

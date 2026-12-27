@@ -11,16 +11,26 @@ pub fn component_name(path: str) -> str {
 }
 
 /// `Page` of `Ticket` is `TicketPage`. `schema` is what the `Ticket` is described as.
-pub fn generic_name(schema: str, name: str) -> str { "${pascal(described(schema))}${name}" }
+pub fn generic_name(schema: str, name: str) -> str { "${described(schema)}${name}" }
 
-pub fn joined(path: str, name: str) -> str { "${path}<${name}>" }
+/// Tells a generic type's uses apart by the whole schema of what they hold, as two of those can end
+/// up with one name.
+pub fn joined(path: str, schema: str) -> str { "${path}<${schema}>" }
 
-/// The name in a reference, or the type of a plain value.
-priv fn described(schema: str) -> str {
+/// A schema in a word: `Ticket`, `TicketList`, `OptionalTicket` or `String`.
+pub fn described(schema: str) -> str {
+    let list = "{\"type\":\"array\",\"items\":"
+    if starts_with(schema, list) { return "${described(schema[list.len()..schema.len() - 1])}List" }
+    let held = not_null(schema)
+    if held != schema { return "Optional${described(held)}" }
+    let parts = std.text.split(word_after_type(schema), "/")
+    pascal(parts[parts.len() - 1])
+}
+
+/// `string` in `{"type":"string"}`, and the whole path in a reference.
+pub fn word_after_type(schema: str) -> str {
     let words = std.text.split(schema, "\"")
-    if words.len() < 4 { return "Any" }
-    let parts = std.text.split(words[3], "/")
-    parts[parts.len() - 1].clone()
+    if words.len() < 4 { "any" } else { words[3].clone() }
 }
 
 /// `app.teams.Api` is `teams`. A service in the app's own namespace has no group.

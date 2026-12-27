@@ -95,10 +95,10 @@ Checking logins and permissions is up to the app. `openapi.access(Api.contract()
 
 ## Not yet
 
-These stop the build: an enum that carries data without a `tag`, a variant whose data has no names, and `@std.Json` with `transparent` or `flatten`.
+`openapi.check` reports an enum that carries data without a `tag`, and `@std.Json` with `transparent`, `flatten` or `raw`. A variant whose data has no names stops the build.
 
 `http` can't read a refined default written in place, so name it: `per_page: Size = USUAL`, with `const USUAL: Size = Size { value: 50 }`.
 
 An error is answered with its status and `http`'s usual title (`Conflict`). What its comment says is only in the document.
 
-These are described wrongly, because nothing here can see them: `@std.Json(raw)`, which is described as text, and a `flatten` whose inner struct has one field.
+One thing is described wrongly, because nothing here can see it: a `flatten` whose inner struct has a single field that is itself an object.
