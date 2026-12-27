@@ -2,32 +2,32 @@
 namespace swagger_ui.shop
 
 @derive(http.Api, openapi.Operations)
-@http.api(prefix: "/api")
+@http.Api(prefix: "/api")
 priv service Api {
     @http.get(path: "/products")
     fn products() -> str
     @http.mount(path: "/docs")
     @openapi.mount(from: swagger_ui.Api.operations)
-    fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
+    fn docs(mut r: http.At<swagger_ui.Api.Http.Routes>) -> http.Response
 }
 
-priv fn spec() -> str fails { openapi.Mistake } { openapi.document(openapi.Info { title: "Shop", version: "1" }, Api.contract(), Api.description())? }
+priv fn spec() -> str fails { openapi.Mistake } { openapi.document(openapi.Info { title: "Shop", version: "1" }, Api.Http.contract(), Api.description())? }
 
 priv layer Live: Api fails { openapi.Mistake } {
     let document: str = spec()?;
 
     fn products() -> str { "" }
-    fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
-        provide { swagger_ui.Page("Tea & <cake>", document) } { swagger_ui.Api.handle(mut r) }
+    fn docs(mut r: http.At<swagger_ui.Api.Http.Routes>) -> http.Response {
+        provide { swagger_ui.Page("Tea & <cake>", document) } { swagger_ui.Api.Http.handle(mut r) }
     }
 }
 
 priv fn get(path: str, headers: str = "") -> http.Response fails { openapi.Mistake } {
-    provide { Live, Api.App } { http.call(.Get, path, headers, "") }
+    provide { Live, Api.Http.App } { http.call(.Get, path, headers, "") }
 }
 
 priv fn text(r: http.Response) -> str {
-    match r.body { .Text(text) => text.clone(), .Bytes(bytes) => std.text.from_utf8(bytes) ?? "", .Empty => "" }
+    match r.body { .Text(text) => text.clone(), .Bytes(bytes) => std.text.from_utf8(bytes) ?? "", .Empty | .SizedEmpty(_) => "" }
 }
 
 priv fn header(r: http.Response, name: str) -> str { r.header(name) ?? "" }

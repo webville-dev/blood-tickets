@@ -16,7 +16,7 @@ test "every route needs a login, except the ones that say they are public" {
     provide { blood_tickets.Testing, sql.sqlite.MemoryWith(blood_tickets.in_memory()) } {
         blood_tickets.prepare()?
         let open: Vec<str> = []
-        for route in blood_tickets.Api.contract().endpoints {
+        for route in blood_tickets.Api.Http.contract().endpoints {
             let path = route.path.clone()
             for name in ["org", "user", "invitation", "team", "project", "number", "comment", "file"] { path = std.text.replace(path, "{${name}}", "1") }
             assert !path.contains("{")

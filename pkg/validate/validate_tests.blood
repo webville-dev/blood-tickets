@@ -92,7 +92,7 @@ priv service Forms {
 }
 
 test "a rule under the wrong JSON name is caught when the API is described" {
-    assert openapi.check(Forms.contract(), Forms.description()) == "validate calls `validate.Renamed.name` `name`, but it is `fullName` in JSON; set `name` or `rename_all` in its `@validate.Rules`"
+    assert openapi.check(Forms.Http.contract(), Forms.description()) == "validate calls `validate.Renamed.name` `name`, but it is `fullName` in JSON; set `name` or `rename_all` in its `@validate.Rules`"
 }
 
 @derive(std.Json, openapi.Schema, Rules)
@@ -114,6 +114,6 @@ test "rules on a generic body, and on what it holds, are checked and described" 
         ""
     } catch { http.Answered { answer } => if answer.body is .Text(json) { json.clone() } else { "" } }
     assert [e.field.clone() for e in std.json.decode<Rejection>(found)?.errors] == ["label", "first.name", "rest.0.name"]
-    let document = openapi.document(openapi.Info { title: "Batches", version: "1" }, Batches.contract(), Batches.description())?
+    let document = openapi.document(openapi.Info { title: "Batches", version: "1" }, Batches.Http.contract(), Batches.description())?
     assert document.contains("\"label\":{\"type\":\"string\",\"maxLength\":9}") && document.contains("\"name\":{\"type\":\"string\",\"minLength\":1}")
 }

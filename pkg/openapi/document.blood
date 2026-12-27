@@ -10,7 +10,7 @@ pub struct Info {
 /// The OpenAPI 3.1 document, as JSON. Write it once, when the server starts, and keep it:
 ///
 ///     let document: str = openapi.document(
-///         openapi.Info { title: "Tickets", version: "1.0.0" }, Api.contract(), Api.description(),
+///         openapi.Info { title: "Tickets", version: "1.0.0" }, Api.Http.contract(), Api.description(),
 ///     )
 ///
 /// Not in a `const`: every edit to a type then rebuilds slowly, and a big API doesn't build at all.

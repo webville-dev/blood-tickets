@@ -1,6 +1,6 @@
 # Blood tickets
 
-A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.19, to see how its HTTP routing works. What you send is saved in a SQLite file. Emails are shown in the terminal in place of being sent.
+A ticketing API in [Blood](https://github.com/anomalyco/blood) 0.0.25, to see how its HTTP routing works. What you send is saved in a SQLite file. Emails are shown in the terminal in place of being sent.
 
 ```sh
 blood run blood_tickets.main -- seed     # once, to fill tickets.db with made-up data

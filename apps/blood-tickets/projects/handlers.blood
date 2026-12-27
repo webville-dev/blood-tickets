@@ -62,11 +62,11 @@ pub layer Live: Api needs { blood_tickets.database.Queries, std.sys.Clock, blood
         let _ = blood_tickets.database.run(sql"delete from projects where id = ${project}")?
     }
 
-    fn tickets(project: u64, mut r: http.At<blood_tickets.tickets.Api.Routes>) -> http.Response {
+    fn tickets(project: u64, mut r: http.At<blood_tickets.tickets.Api.Http.Routes>) -> http.Response {
         let found = try { find(blood_tickets.orgs.Current.id(), project)? } catch {
             std.NotFound { .. } => return http.Response.status_problem(404),
             e => return http.Response.status_problem(http.status_of(e)),
         }
-        provide { Scope(found), blood_tickets.tickets.Live } { blood_tickets.tickets.Api.handle(mut r) }
+        provide { Scope(found), blood_tickets.tickets.Live } { blood_tickets.tickets.Api.Http.handle(mut r) }
     }
 }

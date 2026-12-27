@@ -13,12 +13,12 @@ Dep { name: "swagger_ui", caps: [.Clock, .Fs, .Net, .Process, .Random, .Schedule
 pub service Api {
     @http.mount(path: "/docs")
     @openapi.mount(from: swagger_ui.Api.operations)
-    fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
+    fn docs(mut r: http.At<swagger_ui.Api.Http.Routes>) -> http.Response
 }
 
 pub layer Live(document: str): Api {
-    fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
-        provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.handle(mut r) }
+    fn docs(mut r: http.At<swagger_ui.Api.Http.Routes>) -> http.Response {
+        provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.Http.handle(mut r) }
     }
 }
 ```
@@ -38,9 +38,9 @@ None of them are in the document.
 Everyone, unless `docs` says otherwise. Whatever it checks covers all three paths:
 
 ```blood
-fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
+fn docs(mut r: http.At<swagger_ui.Api.Http.Routes>) -> http.Response {
     if !allowed(r.req) { return http.Response.status_problem(404) }
-    provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.handle(mut r) }
+    provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.Http.handle(mut r) }
 }
 ```
 

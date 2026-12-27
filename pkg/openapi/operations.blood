@@ -128,7 +128,7 @@ pub fn derive_operations(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.
 
         if child is .Some(routes) {
             let routes_path = type_path(s, routes)
-            let service = routes_path[0..routes_path.len() - ".Routes".len()].clone()
+            let service = routes_path[0..routes_path.len() - ".Http.Routes".len()].clone()
             let from: Option<std.meta.Def> = .None
             for a in op.attrs { if a.by.id == mount_marker.id { from = std.meta.attr_fn(a.args, "from")? } }
             let .Some(describe) = from else {

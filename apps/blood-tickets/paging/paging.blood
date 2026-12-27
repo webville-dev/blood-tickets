@@ -16,7 +16,7 @@ priv const USUAL: Size = Size { value: 50 }
 @derive(Copy, http.Query, openapi.Params)
 pub struct Paging {
     page: Number = FIRST,
-    @http.Query(rename: "perPage") per_page: Size = USUAL,
+    @http.Query(name: "perPage") per_page: Size = USUAL,
 }
 
 @derive(std.Json, openapi.Schema)

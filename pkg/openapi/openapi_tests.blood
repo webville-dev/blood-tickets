@@ -56,7 +56,7 @@ priv const USUAL: PageSize = PageSize { value: 20 }
 priv struct Filter {
     /// Newest first.
     sort: Sort = Sort.Newest,
-    @http.Query(rename: "perPage") per_page: PageSize = USUAL,
+    @http.Query(name: "perPage") per_page: PageSize = USUAL,
     tag: Vec<str>,
 }
 
@@ -95,7 +95,7 @@ priv layer Live: Api {
     fn stock() -> Lookalike { Lookalike { id: 4 } }
 }
 
-priv fn spec() -> str fails { openapi.Mistake } { openapi.document(openapi.Info { title: "Shop", version: "1", bearer: true }, Api.contract(), Api.description())? }
+priv fn spec() -> str fails { openapi.Mistake } { openapi.document(openapi.Info { title: "Shop", version: "1", bearer: true }, Api.Http.contract(), Api.description())? }
 
 /// The JSON under a path of keys.
 priv fn at(path: Vec<str>) -> str fails { std.json.Bad, openapi.Mistake } {
@@ -110,7 +110,7 @@ priv fn at(path: Vec<str>) -> str fails { std.json.Bad, openapi.Mistake } {
 test "a value in a URL is described the way http reads it" {
     assert at(["paths", "/products", "get", "parameters"])? == "[{\"name\":\"sort\",\"in\":\"query\",\"required\":false,\"schema\":{\"$$ref\":\"#/components/schemas/ShopSort\"}},{\"name\":\"limit\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":1,\"maximum\":100}},{\"name\":\"tag\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},{\"name\":\"X-Request-Id\",\"in\":\"header\",\"required\":false,\"schema\":{\"type\":\"string\"}}]"
     assert at(["components", "schemas", "ShopSort", "enum"])? == "[\"newest\",\"best_selling\"]"
-    provide { Live, Api.App } {
+    provide { Live, Api.Http.App } {
         assert http.call(.Get, "/products?limit=100&sort=best_selling").status == 200
         assert http.call(.Get, "/products?limit=101").status == 400
         assert http.call(.Get, "/products?limit=1&sort=BestSelling").status == 400
@@ -132,7 +132,7 @@ test "each status a route can answer with is listed" {
 
 test "a struct of query values is described one by one, with its defaults" {
     assert at(["paths", "/events", "get", "parameters"])? == "[{\"name\":\"sort\",\"in\":\"query\",\"description\":\"Newest first.\",\"required\":false,\"schema\":{\"$$ref\":\"#/components/schemas/ShopSort\",\"default\":\"newest\"}},{\"name\":\"perPage\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":1,\"maximum\":100,\"default\":20}},{\"name\":\"tag\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}]"
-    provide { Live, Api.App } {
+    provide { Live, Api.Http.App } {
         assert http.call(.Get, "/events?perPage=5").body == .Text("{\"items\":[],\"perPage\":5}")
         assert http.call(.Get, "/events?perPage=101").status == 400
     }
@@ -140,7 +140,7 @@ test "a struct of query values is described one by one, with its defaults" {
 
 test "a query value keeps its default beside one that is required" {
     assert at(["paths", "/search", "get", "parameters"])? == "[{\"name\":\"words\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"below\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":0}},{\"name\":\"sort\",\"in\":\"query\",\"required\":false,\"schema\":{\"$$ref\":\"#/components/schemas/ShopSort\",\"default\":\"best_selling\"}}]"
-    provide { Live, Api.App } { assert http.call(.Get, "/search?words=tent").body == .Text("\"best_selling\"") }
+    provide { Live, Api.Http.App } { assert http.call(.Get, "/search?words=tent").body == .Text("\"best_selling\"") }
 }
 
 test "a generic type is named after what it holds" { assert at(["components", "schemas", "ShopEventPage"])? == "{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"$$ref\":\"#/components/schemas/ShopEvent\"}},\"perPage\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":0}},\"required\":[\"items\",\"perPage\"]}" }
@@ -156,9 +156,9 @@ test "a route says which permission it needs and what its errors mean" {
 }
 
 test "a hidden route works, but neither it nor its types are described" {
-    assert openapi.check(Api.contract(), Api.description()) == ""
+    assert openapi.check(Api.Http.contract(), Api.description()) == ""
     assert !spec()?.contains("/stock")
-    provide { Live, Api.App } { assert http.call(.Get, "/stock").body == .Text("{\"id\":4}") }
+    provide { Live, Api.Http.App } { assert http.call(.Get, "/stock").body == .Text("{\"id\":4}") }
 }
 
 @derive(Copy, std.Json, openapi.Schema)
@@ -230,25 +230,25 @@ priv service Pages {
 priv struct Boxed<T> { item: T, count: u64 }
 
 test "a field that JSON writes another way than its type is a mistake, not a wrong description" {
-    assert openapi.check(Raw.contract(), Raw.description()) == "`openapi.shop.Parcel.label` is described as `String`, but JSON has null there; openapi can't describe `flatten` or `raw` yet"
-    assert openapi.check(Flat.contract(), Flat.description()) == "`openapi.shop.Flattened.size` is described as `ShopSize`, but JSON has a number there; openapi can't describe `flatten` or `raw` yet"
+    assert openapi.check(Raw.Http.contract(), Raw.description()) == "`openapi.shop.Parcel.label` is described as `String`, but JSON has null there; openapi can't describe `flatten` or `raw` yet"
+    assert openapi.check(Flat.Http.contract(), Flat.description()) == "`openapi.shop.Flattened.size` is described as `ShopSize`, but JSON has a number there; openapi can't describe `flatten` or `raw` yet"
 }
 
 test "each use of a generic type is a type of its own" {
-    assert openapi.check(Pages.contract(), Pages.description()) == ""
+    assert openapi.check(Pages.Http.contract(), Pages.description()) == ""
     assert [c.name.clone() for c in Pages.description().components] == ["ShopSize", "ShopSizePage", "OptionalShopSizePage", "ShopSizeListPage", "OptionalBooleanListPage", "ShopSizeBoxed"]
 }
 
 test "an enum that carries data without a tag is a mistake" {
-    assert openapi.check(Untold.contract(), Untold.description()) == "`openapi.shop.Untagged` carries data, so it needs `@std.Json(tag: \"type\")` for openapi to describe it"
+    assert openapi.check(Untold.Http.contract(), Untold.description()) == "`openapi.shop.Untagged` carries data, so it needs `@std.Json(tag: \"type\")` for openapi to describe it"
 }
 
 test "an API with a mistake in it has no document" {
-    let found = try { openapi.document(openapi.Info { title: "Shop", version: "1" }, Raw.contract(), Raw.description())? } catch { openapi.Mistake { problem } => problem }
-    assert found == openapi.check(Raw.contract(), Raw.description())
+    let found = try { openapi.document(openapi.Info { title: "Shop", version: "1" }, Raw.Http.contract(), Raw.description())? } catch { openapi.Mistake { problem } => problem }
+    assert found == openapi.check(Raw.Http.contract(), Raw.description())
 }
 
 test "two things with one name are a mistake, not a silent `_1`" {
-    assert openapi.check(Clashing.contract(), Clashing.description()) == "`openapi.shop.Product` and `openapi.shop.Lookalike` are both named `ShopProduct`; give one `@openapi.Schema(name: ...)`"
-    assert openapi.check(Repeating.contract(), Repeating.description()) == "two routes are named `shop.a`; give one `@openapi.operation(id: ...)`"
+    assert openapi.check(Clashing.Http.contract(), Clashing.description()) == "`openapi.shop.Product` and `openapi.shop.Lookalike` are both named `ShopProduct`; give one `@openapi.Schema(name: ...)`"
+    assert openapi.check(Repeating.Http.contract(), Repeating.description()) == "two routes are named `shop.a`; give one `@openapi.operation(id: ...)`"
 }

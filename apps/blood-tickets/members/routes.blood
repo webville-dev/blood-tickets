@@ -3,21 +3,21 @@ namespace blood_tickets.members
 
 @derive(http.Api, openapi.Operations)
 pub service Api {
-    @http.get(path: "/", summary: "List members")
+    @http.get(path: "/", description: "List members")
     @http.query_struct(filter, paging)
     @openapi.operation(permission: "members.read")
     fn list(filter: Filter, paging: blood_tickets.paging.Paging) -> blood_tickets.paging.Page<Member> fails { blood_tickets.database.Failed }
 
-    @http.patch(path: "/{user}", summary: "Change a member's role")
+    @http.patch(path: "/{user}", description: "Change a member's role")
     @http.body(input)
     @openapi.operation(permission: "members.update")
     fn update(user: u64, move input: validate.Input<Update>) -> Member fails { std.NotFound, NotAnOwner, LastOwner, http.Answered, blood_tickets.database.Failed }
 
     /// Anyone can, unless they are its last owner.
-    @http.delete(path: "/me", summary: "Leave an org")
+    @http.delete(path: "/me", description: "Leave an org")
     fn leave() -> () fails { std.NotFound, LastOwner, blood_tickets.database.Failed }
 
-    @http.delete(path: "/{user}", summary: "Remove a member")
+    @http.delete(path: "/{user}", description: "Remove a member")
     @openapi.operation(permission: "members.remove")
     fn remove(user: u64) -> () fails { std.NotFound, NotAnOwner, LastOwner, blood_tickets.database.Failed }
 }

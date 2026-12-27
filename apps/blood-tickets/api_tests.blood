@@ -171,7 +171,7 @@ test "a page past the end is empty, and an oversized one is refused" {
 
 test "the document has every route once, only permissions that exist, and camelCase fields" {
     let described = Api.description()
-    assert openapi.check(Api.contract(), described) == ""
+    assert openapi.check(Api.Http.contract(), described) == ""
     let known = std.json.encode(blood_tickets.access.Permission.all())
     assert [p.clone() for p in described.permissions() if !known.contains("\"${p}\"")] == []
     for c in described.components { assert [p.wire.clone() for p in c.properties if p.wire.contains("_")] == [] }

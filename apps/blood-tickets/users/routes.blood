@@ -4,14 +4,14 @@ namespace blood_tickets.users
 
 @derive(http.Api, openapi.Operations)
 pub service Api {
-    @http.get(path: "/", summary: "Show your account")
+    @http.get(path: "/", description: "Show your account")
     fn get() -> User fails { blood_tickets.database.Failed }
 
-    @http.patch(path: "/", summary: "Update your account")
+    @http.patch(path: "/", description: "Update your account")
     @http.body(input)
     fn update(move input: validate.Input<Update>) -> User fails { http.Answered, blood_tickets.database.Failed }
 
-    @http.put(path: "/password", status: 204, summary: "Change your password")
+    @http.put(path: "/password", status: 204, description: "Change your password")
     @http.body(input)
     fn change_password(move input: validate.Input<ChangePassword>) -> () fails { blood_tickets.limits.TooMany, http.Answered, blood_tickets.database.Failed }
 }

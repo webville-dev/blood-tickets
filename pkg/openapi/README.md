@@ -20,7 +20,7 @@ pub struct Team {
 
 @derive(http.Api, openapi.Operations)
 pub service Api {
-    @http.get(path: "/", summary: "List teams")
+    @http.get(path: "/", description: "List teams")
     fn list() -> Vec<Team>          // teams.list
 }
 ```
@@ -32,17 +32,17 @@ namespace app
 pub service Api {
     @http.mount(path: "/teams")
     @openapi.mount(from: app.teams.Api.operations)
-    fn teams(mut r: http.At<app.teams.Api.Routes>) -> http.Response
+    fn teams(mut r: http.At<app.teams.Api.Http.Routes>) -> http.Response
 }
 
 pub fn document() -> str fails { openapi.Mistake } {
     openapi.document(
-        openapi.Info { title: "App", version: "1.0.0", bearer: true }, Api.contract(), Api.description(),
+        openapi.Info { title: "App", version: "1.0.0", bearer: true }, Api.Http.contract(), Api.description(),
     )?
 }
 
 test "every route is described once, under its own name" {
-    assert openapi.check(Api.contract(), Api.description()) == ""
+    assert openapi.check(Api.Http.contract(), Api.description()) == ""
 }
 ```
 
@@ -80,7 +80,7 @@ Two routes or types with one name are a mistake, never `list_1`.
 
 | In the document | Written as |
 |---|---|
-| Summary, description | `summary:` on the route, `///` on it, on types and on fields |
+| Summary, description | `description:` on the route, `///` on it, on types and on fields |
 | Path, query, header and cookie values | The function's parameters. An enum needs `@derive(openapi.Param)`, which also makes `http` spell it as JSON does |
 | A group of query values | One parameter, a struct with `@derive(http.Query, openapi.Params)`, and `@http.query_struct(filter)` on the route. Its defaults and comments are included |
 | Limits on those values | `@derive(openapi.Param)` on a struct with one refined field (`type Limit = u64 where self >= 1 && self <= 100`) |
@@ -91,7 +91,7 @@ Two routes or types with one name are a mistake, never `list_1`.
 | Login | `bearer: true`, and `public: true` on routes that don't need it |
 | Permission | `@openapi.operation(permission: "teams.create")`, which also adds a 403. `Api.description().permissions()` lists them all, so a test can check that they exist |
 
-Checking logins and permissions is up to the app. `openapi.access(Api.contract(), Api.description())` lists what each route says about both, so one check in front of the API can go by it.
+Checking logins and permissions is up to the app. `openapi.access(Api.Http.contract(), Api.description())` lists what each route says about both, so one check in front of the API can go by it.
 
 ## Not yet
 

@@ -2,7 +2,7 @@ namespace blood_tickets.server
 
 /// Who may use each route, from what the routes themselves say.
 priv fn access() -> Vec<openapi.Access> fails { openapi.Mistake } {
-    openapi.access(blood_tickets.Api.contract(), blood_tickets.Api.description())?
+    openapi.access(blood_tickets.Api.Http.contract(), blood_tickets.Api.description())?
 }
 
 /// Everything an org owns is under this.

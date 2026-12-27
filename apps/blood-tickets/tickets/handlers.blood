@@ -70,12 +70,12 @@ pub layer Live: Api needs {
         blood_tickets.paging.Page { items: [event_from(row)? for row in rows.items], page: rows.page, per_page: rows.per_page, total: rows.total }
     }
 
-    fn comments(number: u32, mut r: http.At<blood_tickets.comments.Api.Routes>) -> http.Response {
+    fn comments(number: u32, mut r: http.At<blood_tickets.comments.Api.Http.Routes>) -> http.Response {
         let ticket = try { find(blood_tickets.projects.Current.get().id, number)? } catch {
             std.NotFound { .. } => return http.Response.status_problem(404),
             e => return http.Response.status_problem(http.status_of(e)),
         }
-        provide { Scope(ticket.id), blood_tickets.comments.Live } { blood_tickets.comments.Api.handle(mut r) }
+        provide { Scope(ticket.id), blood_tickets.comments.Live } { blood_tickets.comments.Api.Http.handle(mut r) }
     }
 }
 

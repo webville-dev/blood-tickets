@@ -37,19 +37,19 @@ pub layer Live: Api needs { blood_tickets.Services } {
         filter.read(sql"p.org_id = ${org} and p.archived_at is null ${projects}", paging)?
     }
 
-    fn members(org: u64, mut r: http.At<blood_tickets.members.Api.Routes>) -> http.Response {
-        provide { Scope(org), blood_tickets.members.Live } { blood_tickets.members.Api.handle(mut r) }
+    fn members(org: u64, mut r: http.At<blood_tickets.members.Api.Http.Routes>) -> http.Response {
+        provide { Scope(org), blood_tickets.members.Live } { blood_tickets.members.Api.Http.handle(mut r) }
     }
 
-    fn invitations(org: u64, mut r: http.At<blood_tickets.invitations.Api.Routes>) -> http.Response {
-        provide { Scope(org), blood_tickets.invitations.Live } { blood_tickets.invitations.Api.handle(mut r) }
+    fn invitations(org: u64, mut r: http.At<blood_tickets.invitations.Api.Http.Routes>) -> http.Response {
+        provide { Scope(org), blood_tickets.invitations.Live } { blood_tickets.invitations.Api.Http.handle(mut r) }
     }
 
-    fn teams(org: u64, mut r: http.At<blood_tickets.teams.Api.Routes>) -> http.Response {
-        provide { Scope(org), blood_tickets.teams.Live } { blood_tickets.teams.Api.handle(mut r) }
+    fn teams(org: u64, mut r: http.At<blood_tickets.teams.Api.Http.Routes>) -> http.Response {
+        provide { Scope(org), blood_tickets.teams.Live } { blood_tickets.teams.Api.Http.handle(mut r) }
     }
 
-    fn projects(org: u64, mut r: http.At<blood_tickets.projects.Api.Routes>) -> http.Response {
-        provide { Scope(org), blood_tickets.projects.Live } { blood_tickets.projects.Api.handle(mut r) }
+    fn projects(org: u64, mut r: http.At<blood_tickets.projects.Api.Http.Routes>) -> http.Response {
+        provide { Scope(org), blood_tickets.projects.Live } { blood_tickets.projects.Api.Http.handle(mut r) }
     }
 }

@@ -3,26 +3,26 @@
 namespace blood_tickets
 
 @derive(http.Api, openapi.Operations)
-@http.api(prefix: "/api", summary: "Tickets API")
+@http.Api(prefix: "/api", description: "Tickets API")
 pub service Api {
     @http.mount(path: "/auth")
     @openapi.mount(from: blood_tickets.auth.Api.operations)
-    fn auth(mut r: http.At<blood_tickets.auth.Api.Routes>) -> http.Response
+    fn auth(mut r: http.At<blood_tickets.auth.Api.Http.Routes>) -> http.Response
 
     @http.mount(path: "/me")
     @openapi.mount(from: blood_tickets.users.Api.operations)
-    fn me(mut r: http.At<blood_tickets.users.Api.Routes>) -> http.Response
+    fn me(mut r: http.At<blood_tickets.users.Api.Http.Routes>) -> http.Response
 
     @http.mount(path: "/orgs")
     @openapi.mount(from: blood_tickets.orgs.Api.operations)
-    fn orgs(mut r: http.At<blood_tickets.orgs.Api.Routes>) -> http.Response
+    fn orgs(mut r: http.At<blood_tickets.orgs.Api.Http.Routes>) -> http.Response
 
-    @http.post(path: "/invitations/preview", public: true, summary: "Show an invitation before accepting it")
+    @http.post(path: "/invitations/preview", public: true, description: "Show an invitation before accepting it")
     @http.body(input)
     @openapi.operation(id: "invitations.preview")
     fn preview_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.invitations.Preview fails { blood_tickets.invitations.Expired, http.Answered, blood_tickets.database.Failed }
 
-    @http.post(path: "/invitations/accept", summary: "Join an org you were invited to")
+    @http.post(path: "/invitations/accept", description: "Join an org you were invited to")
     @http.body(input)
     @openapi.operation(id: "invitations.accept")
     fn accept_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.members.Member fails {
@@ -30,17 +30,17 @@ pub service Api {
         blood_tickets.database.Failed,
     }
 
-    @http.get(path: "/roles", public: true, summary: "List roles and their permissions")
+    @http.get(path: "/roles", public: true, description: "List roles and their permissions")
     @openapi.operation(id: "roles.list")
     fn roles() -> Vec<blood_tickets.access.RoleDetail>
 
-    @http.get(path: "/permissions", public: true, summary: "List every permission")
+    @http.get(path: "/permissions", public: true, description: "List every permission")
     @openapi.operation(id: "permissions.list")
     fn permissions() -> Vec<blood_tickets.access.Permission>
 
     @http.mount(path: "/docs")
     @openapi.mount(from: swagger_ui.Api.operations)
-    fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
+    fn docs(mut r: http.At<swagger_ui.Api.Http.Routes>) -> http.Response
 
     /// Whether the server is up, for whatever runs it to ask. It isn't logged.
     @http.get(path: "/health", public: true)
@@ -56,21 +56,21 @@ pub service Api {
 /// The API's description. Each call writes it again, so keep what it returns.
 pub fn document() -> str fails { openapi.Mistake } {
     openapi.document(
-        openapi.Info { title: "Tickets API", version: "0.1.0", bearer: true }, Api.contract(), Api.description(),
+        openapi.Info { title: "Tickets API", version: "0.1.0", bearer: true }, Api.Http.contract(), Api.description(),
     )?
 }
 
 pub layer Live(document: str): Api needs { Services } {
-    fn auth(mut r: http.At<blood_tickets.auth.Api.Routes>) -> http.Response {
-        provide { blood_tickets.auth.Live } { blood_tickets.auth.Api.handle(mut r) }
+    fn auth(mut r: http.At<blood_tickets.auth.Api.Http.Routes>) -> http.Response {
+        provide { blood_tickets.auth.Live } { blood_tickets.auth.Api.Http.handle(mut r) }
     }
 
-    fn me(mut r: http.At<blood_tickets.users.Api.Routes>) -> http.Response {
-        provide { blood_tickets.users.Live } { blood_tickets.users.Api.handle(mut r) }
+    fn me(mut r: http.At<blood_tickets.users.Api.Http.Routes>) -> http.Response {
+        provide { blood_tickets.users.Live } { blood_tickets.users.Api.Http.handle(mut r) }
     }
 
-    fn orgs(mut r: http.At<blood_tickets.orgs.Api.Routes>) -> http.Response {
-        provide { blood_tickets.orgs.Live } { blood_tickets.orgs.Api.handle(mut r) }
+    fn orgs(mut r: http.At<blood_tickets.orgs.Api.Http.Routes>) -> http.Response {
+        provide { blood_tickets.orgs.Live } { blood_tickets.orgs.Api.Http.handle(mut r) }
     }
 
     fn preview_invitation(move input: validate.Input<blood_tickets.invitations.Token>) -> blood_tickets.invitations.Preview fails { blood_tickets.invitations.Expired, http.Answered, blood_tickets.database.Failed } {
@@ -88,8 +88,8 @@ pub layer Live(document: str): Api needs { Services } {
 
     fn permissions() -> Vec<blood_tickets.access.Permission> { blood_tickets.access.Permission.all() }
 
-    fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response {
-        provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.handle(mut r) }
+    fn docs(mut r: http.At<swagger_ui.Api.Http.Routes>) -> http.Response {
+        provide { swagger_ui.Page("Tickets API", document) } { swagger_ui.Api.Http.handle(mut r) }
     }
 
     fn health() -> str { "ok" }

@@ -6,7 +6,7 @@ namespace openapi
 ///     pub struct Paging {
 ///         /// Starts at 1.
 ///         page: u64 = 1,
-///         @http.Query(rename: "perPage") per_page: PageSize = PageSize { value: 50 },
+///         @http.Query(name: "perPage") per_page: PageSize = PageSize { value: 50 },
 ///     }
 ///
 ///     @http.get(path: "/")

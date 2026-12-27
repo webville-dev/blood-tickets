@@ -5,7 +5,7 @@ namespace swagger_ui
 ///
 ///     @http.mount(path: "/docs")
 ///     @openapi.mount(from: swagger_ui.Api.operations)
-///     fn docs(mut r: http.At<swagger_ui.Api.Routes>) -> http.Response
+///     fn docs(mut r: http.At<swagger_ui.Api.Http.Routes>) -> http.Response
 ///
 /// It isn't in the document it shows.
 @derive(http.Api, openapi.Operations)
@@ -53,21 +53,21 @@ priv fn base_of(path: str) -> str {
     if last == "" { "" } else { "${last}/" }
 }
 
-priv fn html(title: str, base: str) -> http.SafeHtml {
+priv fn html(title: str, base: str) -> html.Html {
     let style = swagger_ui.internal.STYLE.address(base)
     let script = swagger_ui.internal.SCRIPT.address(base)
     let start = swagger_ui.internal.START.address(base)
-    let out = http.HtmlBuf.new()
-    out.raw("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+    let out = html.Buffer.new()
+    out.raw_trusted("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
     out.text(title)
-    out.raw("</title>\n<link rel=\"stylesheet\" href=\"")
+    out.raw_trusted("</title>\n<link rel=\"stylesheet\" href=\"")
     out.text(style)
-    out.raw("\">\n</head>\n<body>\n<div id=\"swagger-ui\"></div>\n<script src=\"")
+    out.raw_trusted("\">\n</head>\n<body>\n<div id=\"swagger-ui\"></div>\n<script src=\"")
     out.text(script)
-    out.raw("\"></script>\n<script src=\"")
+    out.raw_trusted("\"></script>\n<script src=\"")
     out.text(start)
-    out.raw("\" data-document=\"")
+    out.raw_trusted("\" data-document=\"")
     out.text("${base}openapi.json")
-    out.raw("\"></script>\n</body>\n</html>\n")
+    out.raw_trusted("\"></script>\n</body>\n</html>\n")
     out.finish()
 }
