@@ -38,6 +38,8 @@ pub struct Property {
     pub doc: str,
     pub required: bool,
     pub keywords: str = "",
+    /// For a query value: whether leaving it out stands for something the document should say.
+    pub has_default: bool = false,
 }
 
 pub struct Component {

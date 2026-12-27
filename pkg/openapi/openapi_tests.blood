@@ -60,6 +60,9 @@ priv struct Filter {
     tag: Vec<str>,
 }
 
+@derive(http.Query, openapi.Params)
+priv struct Search { words: str, below: Option<u64>, sort: Sort = Sort.BestSelling }
+
 @derive(http.Api, openapi.Operations)
 @openapi.group(name: "products")
 priv service Api {
@@ -75,6 +78,9 @@ priv service Api {
     @http.query_struct(filter)
     @openapi.operation(permission: "events.read")
     fn events(filter: Filter) -> Page<Event> fails { NoPrinter }
+    @http.get(path: "/search")
+    @http.query_struct(search)
+    fn search(search: Search) -> str
     @http.get(path: "/stock")
     @openapi.hidden
     fn stock() -> Lookalike
@@ -85,6 +91,7 @@ priv layer Live: Api {
     fn buy(_product: u64, _input: Product) -> () fails { Refused } { fail .SoldOut }
     fn label(_product: u64) -> str { "Tent" }
     fn events(filter: Filter) -> Page<Event> fails { NoPrinter } { Page { items: [], per_page: filter.per_page.value } }
+    fn search(search: Search) -> str { std.json.encode(search.sort) }
     fn stock() -> Lookalike { Lookalike { id: 4 } }
 }
 
@@ -129,6 +136,11 @@ test "a struct of query values is described one by one, with its defaults" {
         assert http.call(.Get, "/events?perPage=5").body == .Text("{\"items\":[],\"perPage\":5}")
         assert http.call(.Get, "/events?perPage=101").status == 400
     }
+}
+
+test "a query value keeps its default beside one that is required" {
+    assert at(["paths", "/search", "get", "parameters"])? == "[{\"name\":\"words\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"below\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":0}},{\"name\":\"sort\",\"in\":\"query\",\"required\":false,\"schema\":{\"$$ref\":\"#/components/schemas/ShopSort\",\"default\":\"best_selling\"}}]"
+    provide { Live, Api.App } { assert http.call(.Get, "/search?words=tent").body == .Text("\"best_selling\"") }
 }
 
 test "a generic type is named after what it holds" { assert at(["components", "schemas", "ShopEventPage"])? == "{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"$$ref\":\"#/components/schemas/ShopEvent\"}},\"perPage\":{\"type\":\"integer\",\"format\":\"int64\",\"minimum\":0}},\"required\":[\"items\",\"perPage\"]}" }

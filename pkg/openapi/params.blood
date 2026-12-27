@@ -15,7 +15,7 @@ namespace openapi
 ///
 /// Each field is described as its own query value, with its name, default and comment.
 @deriver(openapi.derive_params, uses: [
-    openapi.ParamSchema, openapi.internal.property, openapi.internal.finish_query, openapi.internal.query_text, openapi.internal.query_defaults,
+    openapi.ParamSchema, openapi.internal.query_property, openapi.internal.finish_query, openapi.internal.query_text,
 ])
 pub trait Params {
     fn parameters(mut b: Builder) -> str
@@ -24,10 +24,9 @@ pub trait Params {
 @budget(max_steps: 1000000)
 pub fn derive_params(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let param_trait = std.meta.declared_use(s, "openapi.ParamSchema")?
-    let property = std.meta.declared_use(s, "openapi.internal.property")?
+    let property = std.meta.declared_use(s, "openapi.internal.query_property")?
     let finish_query = std.meta.declared_use(s, "openapi.internal.finish_query")?
     let query_text = std.meta.declared_use(s, "openapi.internal.query_text")?
-    let query_defaults = std.meta.declared_use(s, "openapi.internal.query_defaults")?
     let info = std.meta.def_info(s, s.target)
     let std.meta.DefShape.Struct { fields, .. } = info.shape else {
         fail std.meta.Refused { field: "", reason: "openapi.Params needs a struct" }
@@ -39,19 +38,24 @@ pub fn derive_params(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let first = std.meta.param(mut b, 0)
     let steps = std.meta.unit(mut b)
     let inits: Vec<std.meta.FieldInit> = []
+    // The struct as its own defaults make it, with something in the fields that have none.
+    let undefaulted: Vec<std.meta.FieldInit> = []
     for f in fields {
         let (field, doc, ty) = (f.name.clone(), f.doc.clone(), f.ty)
         let required = f.default is std.meta.Default.Required
             && std.meta.instance_item(s, ty, "std.Option") is .None && std.meta.instance_item(s, ty, "std.Vec") is .None
+        let has_default = !(f.default is std.meta.Default.Required)
         inits.push(std.meta.FieldInit { name: field.clone(), value: quote { $(param_trait).sample::<$(ty)>() } })
-        steps = quote { $steps; { let t: $(text) = $(param_trait).describe::<$(ty)>(mut $first); $property(mut $first, $field, t, $doc, $required, "") } }
+        if !has_default { undefaulted.push(std.meta.FieldInit { name: field.clone(), value: quote { $(param_trait).sample::<$(ty)>() } }) }
+        steps = quote { $steps; { let t: $(text) = $(param_trait).describe::<$(ty)>(mut $first); $property(mut $first, $field, t, $doc, $required, $has_default) } }
     }
     let count = fields.len()
     let sample = std.meta.push_expr(mut b, std.meta.ExprNode.StructInit { ty: s.target, type_args: [], fields: inits })
+    let defaults = std.meta.push_expr(mut b, std.meta.ExprNode.StructInit { ty: s.target, type_args: [], fields: undefaulted })
     std.meta.emit(b, [
         std.meta.ImplFn {
             name: "parameters", overflow: .Default,
-            body: quote { $steps; $finish_query(mut $first, $path, $count, $query_text::<$(me)>($sample), $query_defaults::<$(me)>()) },
+            body: quote { $steps; $finish_query(mut $first, $path, $count, $query_text::<$(me)>($sample), $query_text::<$(me)>($defaults)) },
         },
     ])
 }
